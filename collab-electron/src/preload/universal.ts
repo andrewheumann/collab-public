@@ -272,6 +272,8 @@ contextBridge.exposeInMainWorld("api", {
     ),
   ptyKill: (sessionId: string) =>
     ipcRenderer.invoke("pty:kill", { sessionId }),
+  ptySetClaudeState: (sessionId: string, state: string) =>
+    ipcRenderer.invoke("pty:set-claude-state", sessionId, state),
   ptyReconnect: (
     sessionId: string,
     cols: number,

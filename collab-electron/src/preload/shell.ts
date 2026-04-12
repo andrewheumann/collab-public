@@ -108,6 +108,23 @@ contextBridge.exposeInMainWorld("shellApi", {
     return () =>
       ipcRenderer.removeListener("browser-tile:focus-url", handler);
   },
+  onBrowserTileToggleDevTools: (cb: (webContentsId: number) => void) => {
+    const handler = (_event: unknown, id: number) => cb(id);
+    ipcRenderer.on("browser-tile:toggle-devtools", handler);
+    return () =>
+      ipcRenderer.removeListener("browser-tile:toggle-devtools", handler);
+  },
+  openBrowserTileDevTools: (
+    targetWebContentsId: number,
+    devtoolsWebContentsId: number,
+  ) =>
+    ipcRenderer.invoke(
+      "browser-tile:open-devtools",
+      targetWebContentsId,
+      devtoolsWebContentsId,
+    ),
+  closeBrowserTileDevTools: (targetWebContentsId: number) =>
+    ipcRenderer.invoke("browser-tile:close-devtools", targetWebContentsId),
 
   onPrefChanged: (cb: (key: string, value: unknown) => void) => {
     const handler = (_event: unknown, key: string, value: unknown) =>
@@ -159,6 +176,7 @@ contextBridge.exposeInMainWorld("shellApi", {
     ipcRenderer.invoke("fs:is-directory", filePath),
 
   workspaceAdd: () => ipcRenderer.invoke("workspace:add"),
+  workspaceCreateNote: () => ipcRenderer.invoke("workspace:create-note"),
   workspaceRemove: (index: number) =>
     ipcRenderer.invoke("workspace:remove", index),
   workspaceList: () => ipcRenderer.invoke("workspace:list"),
@@ -209,6 +227,9 @@ contextBridge.exposeInMainWorld("shellApi", {
     items: Array<{ id: string; label: string; enabled?: boolean }>,
   ) => ipcRenderer.invoke("context-menu:show", items),
 
+  copyFileContentsToClipboard: (path: string): Promise<boolean> =>
+    ipcRenderer.invoke("clipboard:copy-file-contents", path),
+
   openExternal: (url: string) => ipcRenderer.send("shell:open-external", url),
 
   trackEvent: (name: string, properties?: Record<string, unknown>) => {
@@ -229,7 +250,6 @@ contextBridge.exposeInMainWorld("shellApi", {
 
   ptyKillSession: (sessionId: string): Promise<void> =>
     ipcRenderer.invoke("pty:kill", { sessionId }),
-
   ptyWrite: (sessionId: string, data: string): void => {
     ipcRenderer.send("pty:write", { sessionId, data });
   },
@@ -262,6 +282,21 @@ contextBridge.exposeInMainWorld("shellApi", {
     return () =>
       ipcRenderer.removeListener("pty:exit", handler);
   },
+
+  onClaudeState: (
+    cb: (payload: { sessionId: string; state: string }) => void,
+  ) => {
+    const handler = (
+      _event: unknown,
+      payload: { sessionId: string; state: string },
+    ) => cb(payload);
+    ipcRenderer.on("pty:claude-state", handler);
+    return () =>
+      ipcRenderer.removeListener("pty:claude-state", handler);
+  },
+
+  getClaudeState: (sessionId: string) =>
+    ipcRenderer.invoke("pty:claude-state", sessionId),
 
   ptyDiscover: () => ipcRenderer.invoke("pty:discover"),
 });

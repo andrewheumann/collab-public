@@ -94,6 +94,11 @@ export function createCanvasRpc({
 						tile = tileManager.createGraphTile(
 							pos.x, pos.y, params.filePath, wsPath,
 						);
+					} else if (tileType === "note" && !params.filePath) {
+						const filePath = await window.shellApi.workspaceCreateNote();
+						tile = tileManager.createFileTile(
+							"note", pos.x, pos.y, filePath,
+						);
 					} else {
 						tile = tileManager.createFileTile(
 							tileType, pos.x, pos.y, params.filePath,

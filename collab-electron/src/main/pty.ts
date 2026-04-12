@@ -49,6 +49,28 @@ let sidecarClient: SidecarClient | null = null;
 /** Map of sessionId -> data socket for sidecar sessions. */
 const dataSockets = new Map<string, net.Socket>();
 
+// -- Claude state detection --
+// State is detected in the terminal webview by reading the xterm buffer
+// (what's actually displayed). The webview sends state changes via
+// ipc-message -> "claude-state" which the shell renderer forwards to
+// sendToMainWindow. We just store it here for IPC queries.
+export type ClaudeState = "idle" | "waiting" | "busy";
+const claudeStates = new Map<string, ClaudeState>();
+
+export function setClaudeState(
+  sessionId: string,
+  state: ClaudeState,
+): void {
+  const prev = claudeStates.get(sessionId) ?? "idle";
+  if (state === prev) return;
+  claudeStates.set(sessionId, state);
+  sendToMainWindow("pty:claude-state", { sessionId, state });
+}
+
+export function getClaudeState(sessionId: string): ClaudeState {
+  return claudeStates.get(sessionId) ?? "idle";
+}
+
 /**
  * Track which sessions are sidecar-managed. Sidecar sessions never
  * touch the `sessions` Map (which holds IPty objects).
@@ -836,6 +858,7 @@ export async function killSession(
   sessionId: string,
 ): Promise<void> {
   clearForegroundCache(sessionId);
+  claudeStates.delete(sessionId);
   const backend = sessionBackend(sessionId);
   if (backend === "sidecar") {
     dataSockets.get(sessionId)?.destroy();

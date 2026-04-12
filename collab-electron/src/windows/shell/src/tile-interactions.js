@@ -28,6 +28,27 @@ const CLICK_THRESHOLD = 3;
  * @param {() => boolean} [opts.isSpaceHeld] - when true, suppress drag (canvas is panning)
  * @param {HTMLElement} [opts.contentOverlay] - secondary drag surface over tile content
  */
+const GRID_CELL = 20;
+function snapValue(v) { return Math.round(v / GRID_CELL) * GRID_CELL; }
+
+function createGhost(tile, viewport, parent) {
+  const el = document.createElement("div");
+  el.className = "snap-ghost";
+  parent.appendChild(el);
+  updateGhost(el, tile, viewport);
+  return el;
+}
+
+function updateGhost(el, tile, viewport) {
+  const sx = snapValue(tile.x) * viewport.zoom + viewport.panX;
+  const sy = snapValue(tile.y) * viewport.zoom + viewport.panY;
+  el.style.left = `${sx}px`;
+  el.style.top = `${sy}px`;
+  el.style.width = `${tile.width}px`;
+  el.style.height = `${tile.height}px`;
+  el.style.transform = `scale(${viewport.zoom})`;
+}
+
 export function attachDrag(titleBar, tile, {
   viewport,
   onUpdate,
@@ -39,6 +60,7 @@ export function attachDrag(titleBar, tile, {
   onFocus,
   isSpaceHeld,
   contentOverlay,
+  tileLayer,
 }) {
   function startDrag(e, { deferFocus = false } = {}) {
     if (e.button !== 0) return;
@@ -71,6 +93,9 @@ export function attachDrag(titleBar, tile, {
     let moved = false;
     let lastMX = startMX;
     let lastMY = startMY;
+    let ghost = null;
+    /** @type {Array<{el: HTMLElement, tile: object}>} */
+    let groupGhosts = [];
 
     function applyDrag(mx, my) {
       const panDX = viewport.panX - startPanX;
@@ -83,9 +108,21 @@ export function attachDrag(titleBar, tile, {
           entry.tile.x = entry.startX + dx;
           entry.tile.y = entry.startY + dy;
         }
+        // Create/update ghosts for group
+        if (moved && groupGhosts.length === 0) {
+          for (const entry of groupCtx) {
+            const el = createGhost(entry.tile, viewport, tileLayer);
+            groupGhosts.push({ el, tile: entry.tile });
+          }
+        }
+        for (const g of groupGhosts) updateGhost(g.el, g.tile, viewport);
       } else {
         tile.x = startTX + dx;
         tile.y = startTY + dy;
+        if (moved && !ghost) {
+          ghost = createGhost(tile, viewport, tileLayer);
+        }
+        if (ghost) updateGhost(ghost, tile, viewport);
       }
       onUpdate();
     }
@@ -107,6 +144,10 @@ export function attachDrag(titleBar, tile, {
       document.removeEventListener("mouseup", onUp);
       document.removeEventListener("wheel", onWheel);
       enablePointerEvents(webviews);
+
+      // Remove ghosts
+      if (ghost) ghost.remove();
+      for (const g of groupGhosts) g.el.remove();
 
       if (shiftHeld && !moved) {
         container.classList.remove("tile-dragging");
@@ -289,7 +330,7 @@ export function attachMarquee(canvasEl, {
  */
 export function attachResize(
   container, tile, viewport, onUpdate, getAllWebviews, onFocus,
-  onResizeEnd,
+  onResizeEnd, tileLayer,
 ) {
   const edges = ["n", "s", "e", "w"];
   const corners = ["nw", "ne", "sw", "se"];
@@ -318,6 +359,8 @@ export function attachResize(
       for (const wv of webviews) {
         wv.webview.style.pointerEvents = "none";
       }
+
+      let ghost = null;
 
       function onMove(e) {
         const panDX = viewport.panX - startPanX;
@@ -352,12 +395,18 @@ export function attachResize(
           tile.height = newH;
         }
 
+        if (!ghost && tileLayer) {
+          ghost = createGhost(tile, viewport, tileLayer);
+        }
+        if (ghost) updateGhost(ghost, tile, viewport);
+
         onUpdate();
       }
 
       function onUp() {
         document.removeEventListener("mousemove", onMove);
         document.removeEventListener("mouseup", onUp);
+        if (ghost) ghost.remove();
         for (const wv of webviews) {
           wv.webview.style.pointerEvents = "";
         }

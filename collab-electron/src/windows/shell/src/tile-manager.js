@@ -65,6 +65,7 @@ export function createTileManager({
 				workspacePath: t.workspacePath,
 				ptySessionId: t.ptySessionId,
 				url: t.url,
+				label: t.label,
 				zIndex: t.zIndex,
 				userTitle: t.userTitle,
 				autoTitle: t.autoTitle,
@@ -128,6 +129,7 @@ export function createTileManager({
 		if (!dom?.webview) return;
 		try { dom.webview.send("shell-blur"); } catch { /* noop */ }
 		try { dom.webview.blur(); } catch { /* noop */ }
+		try { dom.devtoolsWebview?.blur(); } catch { /* noop */ }
 	}
 
 	function forwardClickToWebview(webview, mouseEvent) {
@@ -291,7 +293,15 @@ export function createTileManager({
 		const blocked = /^(javascript|file|data):/i;
 		if (blocked.test(url)) return;
 
+		if (!dom.browserBody) {
+			const body = document.createElement("div");
+			body.className = "browser-tile-body";
+			dom.contentArea.insertBefore(body, dom.contentOverlay);
+			dom.browserBody = body;
+		}
+
 		const wv = document.createElement("webview");
+		wv.className = "browser-tile-webview";
 		wv.setAttribute("src", url);
 		wv.setAttribute("allowpopups", "");
 		wv.setAttribute("partition", "persist:browser");
@@ -302,8 +312,16 @@ export function createTileManager({
 		wv.style.height = "100%";
 		wv.style.border = "none";
 
-		dom.contentArea.appendChild(wv);
+		dom.browserBody.insertBefore(
+			wv,
+			dom.devtoolsWebview ?? null,
+		);
 		dom.webview = wv;
+		dom.webviewReadyPromise = new Promise((resolve) => {
+			wv.addEventListener("dom-ready", () => {
+				resolve(wv.getWebContentsId());
+			}, { once: true });
+		});
 
 		const stopSvg = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
 		const reloadSvg = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3v4h-4"/><path d="M12.36 10a5 5 0 1 1-.96-5.36L13 7"/></svg>`;
@@ -417,10 +435,10 @@ export function createTileManager({
 			crashDiv.textContent =
 				"Page crashed. Edit the URL and press Enter to reload.";
 			if (dom.webview) {
-				dom.contentArea.removeChild(dom.webview);
+				dom.webview.remove();
 				dom.webview = null;
 			}
-			dom.contentArea.appendChild(crashDiv);
+			dom.browserBody?.appendChild(crashDiv);
 		});
 
 		if (autoFocus) {
@@ -428,6 +446,101 @@ export function createTileManager({
 				"dom-ready", () => focusCanvasTile(tile.id),
 			);
 		}
+	}
+
+	function removeBrowserDevToolsHost(dom) {
+		if (dom.devtoolsWebview) {
+			dom.devtoolsWebview.remove();
+			dom.devtoolsWebview = null;
+		}
+		dom.devtoolsReadyPromise = null;
+		dom.browserBody?.classList.remove("devtools-open");
+	}
+
+	function ensureBrowserDevToolsHost(tileId) {
+		const tile = getTile(tileId);
+		const dom = tileDOMs.get(tileId);
+		if (!tile || tile.type !== "browser" || !dom?.webview) {
+			return Promise.resolve(null);
+		}
+		if (dom.devtoolsReadyPromise) {
+			dom.browserBody?.classList.add("devtools-open");
+			return dom.devtoolsReadyPromise;
+		}
+		if (!dom.browserBody) {
+			return Promise.resolve(null);
+		}
+		const host = document.createElement("webview");
+		host.className = "browser-tile-devtools-webview";
+		host.setAttribute("src", "about:blank");
+		host.setAttribute(
+			"webpreferences", "contextIsolation=yes, sandbox=yes",
+		);
+		host.style.border = "none";
+		dom.devtoolsWebview = host;
+		dom.browserBody.classList.add("devtools-open");
+		dom.browserBody.appendChild(host);
+		dom.devtoolsReadyPromise = new Promise((resolve) => {
+			host.addEventListener("dom-ready", () => {
+				resolve(host.getWebContentsId());
+			}, { once: true });
+		});
+		return dom.devtoolsReadyPromise;
+	}
+
+	async function openBrowserDevTools(tileId) {
+		const tile = getTile(tileId);
+		const dom = tileDOMs.get(tileId);
+		if (!tile || tile.type !== "browser" || !dom?.webview) return false;
+		const targetId = await dom.webviewReadyPromise;
+		const devtoolsId = await ensureBrowserDevToolsHost(tileId);
+		if (!targetId || !devtoolsId) return false;
+		await window.shellApi.openBrowserTileDevTools(targetId, devtoolsId);
+		dom.browserBody?.classList.add("devtools-open");
+		return true;
+	}
+
+	async function closeBrowserDevTools(tileId) {
+		const tile = getTile(tileId);
+		const dom = tileDOMs.get(tileId);
+		if (!tile || tile.type !== "browser" || !dom?.webview) {
+			removeBrowserDevToolsHost(dom || {});
+			return false;
+		}
+		const targetId = await dom.webviewReadyPromise;
+		if (targetId) {
+			await window.shellApi.closeBrowserTileDevTools(targetId);
+		}
+		removeBrowserDevToolsHost(dom);
+		return true;
+	}
+
+	async function toggleBrowserDevTools(tileId) {
+		const dom = tileDOMs.get(tileId);
+		if (dom?.devtoolsWebview) {
+			return closeBrowserDevTools(tileId);
+		}
+		return openBrowserDevTools(tileId);
+	}
+
+	function findBrowserTileIdByWebContentsId(sourceWcId) {
+		for (const [id, dom] of tileDOMs) {
+			const tile = getTile(id);
+			if (
+				tile?.type === "browser" &&
+				dom.webview &&
+				dom.webview.getWebContentsId() === sourceWcId
+			) {
+				return id;
+			}
+		}
+		return null;
+	}
+
+	async function toggleBrowserDevToolsBySourceWebContentsId(sourceWcId) {
+		const id = findBrowserTileIdByWebContentsId(sourceWcId);
+		if (!id) return false;
+		return toggleBrowserDevTools(id);
 	}
 
 	// -- Tile CRUD --
@@ -467,13 +580,34 @@ export function createTileManager({
 					window.shellApi.selectFile(t.filePath);
 				}
 			},
+			onCopyContents: async (id) => {
+				const t = getTile(id);
+				if (!t?.filePath) return false;
+				try {
+					await window.shellApi.copyFileContentsToClipboard(t.filePath);
+					return true;
+				} catch {
+					return false;
+				}
+			},
+			onSendWaitingEnter: (id) => {
+				const t = getTile(id);
+				if (!t || t.type !== "term" || !t.ptySessionId) return;
+				void window.shellApi.ptyWrite(t.ptySessionId, "\r");
+			},
+			onToggleDevTools: (id) => {
+				toggleBrowserDevTools(id);
+			},
 			onNavigate: (id, url) => {
 				const t = getTile(id);
 				if (!t || t.type !== "browser") return;
 				t.url = url;
 				const d = tileDOMs.get(id);
+				if (d?.devtoolsWebview) {
+					closeBrowserDevTools(id);
+				}
 				if (d?.webview) {
-					d.contentArea.removeChild(d.webview);
+					d.webview.remove();
 					d.webview = null;
 				}
 				spawnBrowserWebview(t);
@@ -548,6 +682,7 @@ export function createTileManager({
 			onFocus: (id, e) => focusCanvasTile(id, e),
 			isSpaceHeld,
 			contentOverlay: dom.contentOverlay,
+			tileLayer,
 		});
 		attachResize(
 			dom.container, tile, viewport,
@@ -559,6 +694,7 @@ export function createTileManager({
 					onTerminalTileResized(t.width, t.height);
 				}
 			},
+			tileLayer,
 		);
 
 		tileLayer.appendChild(dom.container);
@@ -574,12 +710,15 @@ export function createTileManager({
 
 	function closeCanvasTile(id) {
 		const dom = tileDOMs.get(id);
+		const tile = getTile(id);
+		if (tile?.type === "browser" && dom?.webview) {
+			closeBrowserDevTools(id);
+		}
 		if (dom) {
 			dom.container.remove();
 			tileDOMs.delete(id);
 		}
 		deselectTile(id);
-		const tile = getTile(id);
 		if (tile) {
 			window.shellApi.trackEvent(
 				"tile_closed", { type: tile.type },
@@ -597,6 +736,9 @@ export function createTileManager({
 	}
 
 	function createFileTile(type, cx, cy, filePath) {
+		if (!filePath) {
+			throw new Error("File tile requires a file path");
+		}
 		const tile = createCanvasTile(type, cx, cy, { filePath });
 		const dom = tileDOMs.get(tile.id);
 		if (!dom) return tile;
@@ -703,6 +845,7 @@ export function createTileManager({
 						zIndex: saved.zIndex,
 						folderPath: saved.folderPath,
 						workspacePath: saved.workspacePath,
+						label: saved.label,
 					},
 				);
 				spawnGraphWebview(tile);
@@ -714,6 +857,7 @@ export function createTileManager({
 						height: saved.height,
 						zIndex: saved.zIndex,
 						url: saved.url,
+						label: saved.label,
 					},
 				);
 				spawnBrowserWebview(tile);
@@ -812,6 +956,8 @@ export function createTileManager({
 		getFocusedTileId: () => focusedTileId,
 		setFocusedTileId: (id) => { focusedTileId = id; },
 		renameTile,
+		toggleBrowserDevTools,
+		toggleBrowserDevToolsBySourceWebContentsId,
 		updateTileForRename,
 		closeTilesForDeletedPaths,
 		broadcastToTileWebviews,

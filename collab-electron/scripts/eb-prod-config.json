@@ -1,0 +1,66 @@
+{
+  "appId": "com.collaborator.desktop",
+  "productName": "Collaborator",
+  "publish": [
+    {
+      "provider": "github",
+      "owner": "collaborator-ai",
+      "repo": "collab-public"
+    }
+  ],
+  "directories": {
+    "output": "dist/prod-arm64"
+  },
+  "files": [
+    {
+      "from": "out",
+      "to": "out",
+      "filter": [
+        "**/*"
+      ]
+    },
+    "package.json",
+    "NOTICE"
+  ],
+  "extraResources": [
+    {
+      "from": "vendor/tmux/tmux",
+      "to": "tmux"
+    },
+    {
+      "from": "vendor/tmux/lib",
+      "to": "lib"
+    },
+    {
+      "from": "resources/tmux.conf",
+      "to": "tmux.conf"
+    },
+    {
+      "from": "resources/Ping.aiff",
+      "to": "Ping.aiff"
+    },
+    {
+      "from": "resources/terminfo",
+      "to": "terminfo"
+    },
+    {
+      "from": "scripts/collab-cli.sh",
+      "to": "collab-cli.sh"
+    }
+  ],
+  "mac": {
+    "category": "public.app-category.productivity",
+    "hardenedRuntime": true,
+    "gatekeeperAssess": false,
+    "notarize": false,
+    "entitlements": "build/entitlements.mac.plist",
+    "entitlementsInherit": "build/entitlements.mac.plist",
+    "target": [
+      {
+        "target": "zip",
+        "arch": "arm64"
+      }
+    ],
+    "identity": null
+  }
+}

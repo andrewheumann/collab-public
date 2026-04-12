@@ -27,6 +27,9 @@ function resolveInput(raw) {
  * @param {(id: string) => void} callbacks.onClose
  * @param {(id: string, e?: MouseEvent) => void} callbacks.onFocus
  * @param {((id: string) => void)|null} [callbacks.onOpenInViewer]
+ * @param {((id: string) => Promise<boolean>|boolean)|null} [callbacks.onCopyContents]
+ * @param {((id: string) => void)|null} [callbacks.onSendWaitingEnter]
+ * @param {((id: string) => void)|null} [callbacks.onToggleDevTools]
  * @param {((id: string, url: string) => void)|null} [callbacks.onNavigate]
  * @param {((id: string) => void)|null} [callbacks.onRename]
  * @param {((id: string) => void)|null} [callbacks.onDuplicate]
@@ -136,6 +139,39 @@ export function createTileDOM(tile, callbacks) {
   const btnGroup = document.createElement("div");
   btnGroup.className = "tile-btn-group";
 
+  if (tile.type === "note" && callbacks.onCopyContents) {
+    const copySvg = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2.5" width="10" height="11" rx="1.5"/><path d="M6 6h4"/><path d="M6 8.5h4"/><path d="M6 11h2.5"/></svg>`;
+    const checkSvg = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#4caf50" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4"/></svg>`;
+    const copyBtn = document.createElement("button");
+    copyBtn.className = "tile-action-btn tile-copy-note-btn";
+    copyBtn.innerHTML = copySvg;
+    copyBtn.title = "Copy note to clipboard";
+    copyBtn.addEventListener("mousedown", (e) => e.stopPropagation());
+    copyBtn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const ok = await callbacks.onCopyContents(tile.id);
+      if (!ok) return;
+      copyBtn.innerHTML = checkSvg;
+      setTimeout(() => { copyBtn.innerHTML = copySvg; }, 1000);
+    });
+    btnGroup.appendChild(copyBtn);
+  }
+
+  if (tile.type === "browser" && callbacks.onToggleDevTools) {
+    const devToolsBtn = document.createElement("button");
+    devToolsBtn.className = "tile-action-btn tile-devtools-btn";
+    devToolsBtn.innerHTML = `<>`;
+    devToolsBtn.title = "Toggle DevTools";
+    devToolsBtn.addEventListener("mousedown", (e) => {
+      e.stopPropagation();
+    });
+    devToolsBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      callbacks.onToggleDevTools(tile.id);
+    });
+    btnGroup.appendChild(devToolsBtn);
+  }
+
   const copyablePath = tile.filePath || tile.folderPath;
   if (copyablePath) {
     const copySvg = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M5 11H3.5A1.5 1.5 0 0 1 2 9.5V3.5A1.5 1.5 0 0 1 3.5 2h6A1.5 1.5 0 0 1 11 3.5V5"/></svg>`;
@@ -203,13 +239,32 @@ export function createTileDOM(tile, callbacks) {
   const contentOverlay = document.createElement("div");
   contentOverlay.className = "tile-content-overlay";
 
+  let waitingActionBtn = null;
+  if (tile.type === "term" && callbacks.onSendWaitingEnter) {
+    waitingActionBtn = document.createElement("button");
+    waitingActionBtn.type = "button";
+    waitingActionBtn.className = "tile-waiting-action";
+    waitingActionBtn.textContent = "Proceed";
+    waitingActionBtn.title = "Proceed";
+    waitingActionBtn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    waitingActionBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      callbacks.onSendWaitingEnter(tile.id);
+    });
+  }
+
   if (urlInput) titleBar.insertBefore(urlInput, btnGroup);
 
   container.appendChild(titleBar);
   container.appendChild(contentArea);
   contentArea.appendChild(contentOverlay);
+  if (waitingActionBtn) container.appendChild(waitingActionBtn);
 
-  return { container, titleBar, titleText, contentArea, contentOverlay, closeBtn, urlInput, navBack, navForward, navReload };
+  return { container, titleBar, titleText, contentArea, contentOverlay, closeBtn, urlInput, navBack, navForward, navReload, waitingActionBtn };
 }
 
 export function getTileLabel(tile) {

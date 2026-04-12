@@ -11,7 +11,7 @@ import {
   realpathSync,
   existsSync,
 } from "node:fs";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import fm from "front-matter";
 import { saveConfig, type AppConfig } from "./config";
@@ -71,6 +71,22 @@ function initWorkspaceFiles(workspacePath: string): void {
   const collabDir = join(workspacePath, ".collaborator");
   mkdirSync(collabDir, { recursive: true });
   ensureGitignoreEntry(workspacePath);
+}
+
+async function uniquePath(dir: string, name: string): Promise<string> {
+  const ext = extname(name);
+  const stem = basename(name, ext);
+  let candidate = join(dir, `${stem}${ext}`);
+  let n = 2;
+  for (;;) {
+    try {
+      await access(candidate);
+      candidate = join(dir, `${stem} ${n}${ext}`);
+      n++;
+    } catch {
+      return candidate;
+    }
+  }
 }
 
 /**
@@ -365,6 +381,22 @@ export function registerWorkspaceHandlers(
       );
     },
   );
+
+  ipcMain.handle("workspace:create-note", async () => {
+    const workspacePath = ctx.getActiveWorkspacePath();
+    if (!workspacePath) {
+      throw new Error("No active workspace");
+    }
+
+    const noteDir = join(workspacePath, ".collaborator");
+    await mkdir(noteDir, { recursive: true });
+    ensureGitignoreEntry(workspacePath);
+
+    const filePath = await uniquePath(noteDir, "Untitled.md");
+    await fsWriteFile(filePath, "");
+    trackEvent("workspace_note_created");
+    return filePath;
+  });
 
   ipcMain.handle(
     "workspace:update-frontmatter",

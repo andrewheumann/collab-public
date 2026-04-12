@@ -259,6 +259,14 @@ function attachBrowserShortcuts(
       hostWindow.webContents.send(
         "browser-tile:focus-url", wc.id,
       );
+    } else if (
+      input.alt &&
+      (input.code === "KeyI" || input.key === "I" || input.key === "i")
+    ) {
+      event.preventDefault();
+      hostWindow.webContents.send(
+        "browser-tile:toggle-devtools", wc.id,
+      );
     } else if (input.code === "BracketLeft" || input.key === "[") {
       event.preventDefault();
       if (wc.canGoBack()) wc.goBack();
@@ -540,6 +548,42 @@ ipcMain.handle("shell:get-view-config", () => {
 });
 
 ipcMain.handle(
+  "browser-tile:open-devtools",
+  (
+    _event,
+    targetWebContentsId: number,
+    devtoolsWebContentsId: number,
+  ) => {
+    const target = webContentsModule.fromId(targetWebContentsId);
+    const devtools = webContentsModule.fromId(devtoolsWebContentsId);
+    if (
+      !target || target.isDestroyed() ||
+      !isBrowserTileWebview(target) ||
+      !devtools || devtools.isDestroyed()
+    ) {
+      return false;
+    }
+    target.setDevToolsWebContents(devtools);
+    target.openDevTools();
+    return true;
+  },
+);
+
+ipcMain.handle(
+  "browser-tile:close-devtools",
+  (_event, targetWebContentsId: number) => {
+    const target = webContentsModule.fromId(targetWebContentsId);
+    if (!target || target.isDestroyed() || !isBrowserTileWebview(target)) {
+      return false;
+    }
+    if (target.isDevToolsOpened()) {
+      target.closeDevTools();
+    }
+    return true;
+  },
+);
+
+ipcMain.handle(
   "pref:get",
   (_event, key: string) => getPref(config, key),
 );
@@ -685,6 +729,22 @@ ipcMain.handle(
     { sessionId, lines }: { sessionId: string; lines?: number },
   ) => pty.captureSession(sessionId, lines),
 );
+
+ipcMain.handle(
+  "pty:claude-state",
+  (_event, sessionId: string) => pty.getClaudeState(sessionId),
+);
+
+ipcMain.handle(
+  "pty:set-claude-state",
+  (_event, sessionId: string, state: string) => {
+    pty.setClaudeState(
+      sessionId,
+      state as "idle" | "waiting" | "busy",
+    );
+  },
+);
+
 
 let settingsOpen = false;
 
@@ -855,6 +915,7 @@ app.whenReady().then(async () => {
   } catch (err) {
     console.error("Failed to start JSON-RPC server:", err);
   }
+
 });
 
 app.on("before-quit", (event) => {

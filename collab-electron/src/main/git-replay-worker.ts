@@ -400,14 +400,6 @@ async function computeReplay(
       });
     }
 
-    for (const cp of Object.values(cachedCheckpoints)) {
-      if (aborted) return;
-      process.parentPort.postMessage({
-        type: "checkpoint",
-        workspacePath,
-        data: cp,
-      });
-    }
   }
 
   // Fetch new commits (incremental or full)
@@ -541,12 +533,6 @@ async function computeReplay(
       };
       allCheckpoints[String(globalIndex)] = cp;
 
-      process.parentPort.postMessage({
-        type: "checkpoint",
-        workspacePath,
-        data: cp,
-      });
-
       const newLastHash =
         allCommits[allCommits.length - 1]!.hash;
       await writeCache(cachePath, {
@@ -567,12 +553,6 @@ async function computeReplay(
       links: [...state.linkSet.values()],
     };
     allCheckpoints[String(finalIndex)] = cp;
-
-    process.parentPort.postMessage({
-      type: "checkpoint",
-      workspacePath,
-      data: cp,
-    });
 
     await writeCache(cachePath, {
       version: CACHE_VERSION,

@@ -730,6 +730,12 @@ async function init() {
 					},
 				});
 			}
+			if (dom.devtoolsWebview) {
+				all.push({
+					webview: dom.devtoolsWebview,
+					send: () => {},
+				});
+			}
 		}
 		return all;
 	}
@@ -786,10 +792,17 @@ async function init() {
 		const screenY = e.clientY - rect.top;
 		const cx = (screenX - viewportState.panX) / viewportState.zoom;
 		const cy = (screenY - viewportState.panY) / viewportState.zoom;
+		const ws = workspaceManager.getActiveWorkspace();
+		const cwd = ws ? ws.path : undefined;
 
 		const selected = await window.shellApi.showContextMenu([
 			{ id: "new-terminal", label: "New terminal tile" },
 			{ id: "new-browser", label: "New browser tile" },
+			{
+				id: "new-note",
+				label: "New note tile",
+				enabled: !!cwd,
+			},
 		]);
 
 		if (selected === "new-terminal") {
@@ -806,6 +819,15 @@ async function init() {
 				"browser", cx, cy,
 			);
 			tileManager.spawnBrowserWebview(tile, true);
+			tileManager.saveCanvasImmediate();
+			minimap.update();
+		} else if (selected === "new-note") {
+			const filePath = await window.shellApi.workspaceCreateNote();
+			if (!filePath) return;
+			const tile = tileManager.createFileTile(
+				"note", cx, cy, filePath,
+			);
+			tileManager.focusCanvasTile(tile.id);
 			tileManager.saveCanvasImmediate();
 			minimap.update();
 		}
@@ -1065,6 +1087,11 @@ async function init() {
 			}
 		}
 	});
+	window.shellApi.onBrowserTileToggleDevTools?.((webContentsId) => {
+		tileManager.toggleBrowserDevToolsBySourceWebContentsId(
+			webContentsId,
+		);
+	});
 
 	// -- IPC forwarding --
 
@@ -1203,6 +1230,50 @@ async function init() {
 			) {
 				tileManager.closeCanvasTile(id);
 				minimap.update();
+				break;
+			}
+		}
+	});
+
+	// -- Notification sound for "waiting" transition --
+	const pingAudioUrl = new URL(
+		"./assets/Ping.wav", import.meta.url,
+	).href;
+	const pingAudio = new Audio(pingAudioUrl);
+	pingAudio.preload = "auto";
+	pingAudio.volume = 0.5;
+	pingAudio.load();
+	function playTing() {
+		pingAudio.currentTime = 0;
+		pingAudio.play().catch(() => {});
+	}
+
+	function isTileVisibleInViewport(tile) {
+		const rect = canvasEl.getBoundingClientRect();
+		const sx = tile.x * viewportState.zoom + viewportState.panX;
+		const sy = tile.y * viewportState.zoom + viewportState.panY;
+		const sw = tile.width * viewportState.zoom;
+		const sh = tile.height * viewportState.zoom;
+		return sx + sw > 0 && sx < rect.width &&
+		       sy + sh > 0 && sy < rect.height;
+	}
+
+	window.shellApi.onClaudeState?.((payload) => {
+		for (const [id, dom] of tileManager.getTileDOMs()) {
+			const tile = getTile(id);
+			if (
+				tile?.type === "term" &&
+				tile.ptySessionId === payload.sessionId
+			) {
+				dom.container.classList.remove(
+					"claude-idle", "claude-waiting", "claude-busy",
+				);
+				dom.container.classList.add(`claude-${payload.state}`);
+				if (payload.state === "waiting") {
+					const isFocused = tileManager.getFocusedTileId() === id;
+					const isVisible = isTileVisibleInViewport(tile);
+					if (!isFocused || !isVisible) playTing();
+				}
 				break;
 			}
 		}

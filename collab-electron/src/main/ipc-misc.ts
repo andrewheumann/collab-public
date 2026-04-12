@@ -1,11 +1,13 @@
 import {
   ipcMain,
+  clipboard,
   dialog,
   Menu,
   Notification,
   shell,
   type BrowserWindow,
 } from "electron";
+import { readFile } from "node:fs/promises";
 import * as gitReplay from "./git-replay";
 import { importWebArticle } from "./import-service";
 import * as agentActivity from "./agent-activity";
@@ -137,6 +139,22 @@ export function registerMiscHandlers(
     "shell:open-external",
     (_event, url: string) => {
       if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    },
+  );
+
+  ipcMain.handle(
+    "clipboard:copy-file-contents",
+    async (_event, filePath: string) => {
+      const ws = ctx.getActiveWorkspacePath();
+      if (!ws) {
+        throw new Error("No active workspace");
+      }
+      if (filePath !== ws && !filePath.startsWith(ws + "/")) {
+        throw new Error("Path is outside active workspace");
+      }
+      const content = await readFile(filePath, "utf-8");
+      clipboard.writeText(content);
+      return true;
     },
   );
 

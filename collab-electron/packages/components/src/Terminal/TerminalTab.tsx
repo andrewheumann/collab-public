@@ -231,6 +231,34 @@ function TerminalTab({
 		let flushTimer: number | undefined;
 		let firstData = true;
 
+		// -- Claude state detection from xterm buffer --
+		let lastClaudeState = "idle";
+		const checkClaudeState = () => {
+			const buf = term.buffer.active;
+			const viewportTop = buf.viewportY;
+			const viewportBottom = viewportTop + term.rows;
+			let text = "";
+			for (let i = viewportTop; i < viewportBottom; i++) {
+				const line = buf.getLine(i);
+				if (line) text += line.translateToString(true) + "\n";
+			}
+			const lower = text.toLowerCase();
+			const busyIdx = lower.lastIndexOf("esc to interrupt");
+			const waitIdx = lower.lastIndexOf("esc to cancel");
+			const idleIdx = lower.lastIndexOf("? for shortcuts");
+			const best = Math.max(busyIdx, waitIdx, idleIdx);
+			let state = lastClaudeState;
+			if (best >= 0) {
+				if (best === busyIdx) state = "busy";
+				else if (best === waitIdx) state = "waiting";
+				else state = "idle";
+			}
+			if (state !== lastClaudeState) {
+				lastClaudeState = state;
+				(window.api as any).ptySetClaudeState(sessionId, state);
+			}
+		};
+
 		const flushData = () => {
 			if (dataBuffer.length === 0) {
 				flushTimer = undefined;
@@ -250,6 +278,10 @@ function TerminalTab({
 			for (const chunk of chunks) {
 				term.write(chunk);
 			}
+			// Check immediately and again after a short delay to catch
+			// multi-stage renders (e.g. permission dialog appearing).
+			checkClaudeState();
+			setTimeout(checkClaudeState, 50);
 		};
 
 		const handleData = (payload: {
