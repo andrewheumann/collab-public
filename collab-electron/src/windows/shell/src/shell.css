@@ -212,7 +212,10 @@ body.platform-win {
 
 #panel-agent webview {
 	flex: 1;
-	padding: 18px 4px 0 18px;
+}
+
+#panel-agent webview.agent-terminal {
+	padding: 12px 6px 12px 12px;
 }
 
 #grid-canvas {
@@ -828,6 +831,13 @@ body.platform-win {
 #minimap-wrapper.visible {
 	opacity: 1;
 	pointer-events: auto;
+	transition: opacity 0ms;
+}
+
+#minimap-wrapper.visible.idle {
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 600ms ease;
 }
 
 #minimap-canvas {
