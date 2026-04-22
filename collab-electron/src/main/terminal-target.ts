@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import * as os from "node:os";
 import { displayBasename, hostPathToGuestPath, parseWslUncPath } from "@collab/shared/path-utils";
-import { type TerminalTarget } from "./config";
+import { getTerminalCommand, type TerminalTarget } from "./config";
 
 export interface TerminalTargetOption {
   id: TerminalTarget;
@@ -121,7 +121,9 @@ function resolveWindowsAutoTarget(
   return defaultDistro ? `wsl:${defaultDistro}` : "powershell";
 }
 
-function resolveShellPath(): string {
+export function resolveShellPath(): string {
+  const override = getTerminalCommand();
+  if (override) return override;
   if (process.platform === "darwin") {
     return process.env.SHELL || "/bin/zsh";
   }
