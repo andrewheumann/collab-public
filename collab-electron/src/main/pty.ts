@@ -542,6 +542,7 @@ export async function createSession(
       "-c", resolvedCwd,
       "-x", String(c),
       "-y", String(r),
+      shell,
     );
 
     if (zshIntegrated) {

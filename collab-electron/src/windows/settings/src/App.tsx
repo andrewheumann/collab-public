@@ -20,6 +20,7 @@ interface SettingsApi {
     label: string;
     isDefault?: boolean;
   }>>;
+  checkShellCommand: (command: string) => Promise<boolean>;
   setTheme: (mode: string) => Promise<void>;
   getAppVersion: () => Promise<string>;
   getAgents: () => Promise<AgentStatus[]>;
@@ -389,18 +390,38 @@ function RadioOption({
 function ShellCommandField() {
   const [value, setValue] = useState("");
   const [loaded, setLoaded] = useState(false);
+  const [status, setStatus] = useState<"ok" | "missing" | null>(null);
+
+  const validate = useCallback(async (command: string) => {
+    const trimmed = command.trim();
+    if (trimmed === "") {
+      setStatus(null);
+      return;
+    }
+    try {
+      const exists = await api.checkShellCommand(trimmed);
+      setStatus(exists ? "ok" : "missing");
+    } catch {
+      setStatus(null);
+    }
+  }, []);
 
   useEffect(() => {
     api.getPref("terminalCommand")
       .then((v) => {
-        if (typeof v === "string") setValue(v);
+        if (typeof v === "string") {
+          setValue(v);
+          void validate(v);
+        }
       })
       .catch(() => { })
       .finally(() => setLoaded(true));
-  }, []);
+  }, [validate]);
 
   async function commit() {
-    await api.setPref("terminalCommand", value.trim());
+    const trimmed = value.trim();
+    await api.setPref("terminalCommand", trimmed);
+    await validate(trimmed);
   }
 
   return (
@@ -413,7 +434,10 @@ function ShellCommandField() {
         autoCorrect="off"
         disabled={!loaded}
         value={value}
-        onChange={(e) => setValue(e.target.value)}
+        onChange={(e) => {
+          setValue(e.target.value);
+          setStatus(null);
+        }}
         onBlur={() => { void commit(); }}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
@@ -425,17 +449,24 @@ function ShellCommandField() {
         style={{
           backgroundColor:
             "color-mix(in srgb, var(--foreground) 6%, transparent)",
-          border:
-            "1px solid color-mix(in srgb, var(--foreground) 15%, transparent)",
+          border: `1px solid ${status === "missing"
+            ? "#ef4444"
+            : "color-mix(in srgb, var(--foreground) 15%, transparent)"}`,
           color: "var(--foreground)",
         }}
       />
-      <p className="text-xs text-muted-foreground">
-        Absolute path to a shell binary (e.g.
-        {" "}
-        <span className="font-mono">/opt/homebrew/bin/fish</span>
-        ). Leave empty to use your login shell.
-      </p>
+      {status === "missing" ? (
+        <p className="text-xs" style={{ color: "#ef4444" }}>
+          Not found on PATH. New terminals will fall back to your login shell.
+        </p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Name or path of a shell binary (e.g.
+          {" "}
+          <span className="font-mono">/bin/bash</span>
+          ). Leave empty to use your login shell.
+        </p>
+      )}
     </div>
   );
 }

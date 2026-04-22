@@ -33,7 +33,7 @@ interface WslDistro {
   isDefault: boolean;
 }
 
-function commandExists(command: string): boolean {
+export function commandExists(command: string): boolean {
   try {
     execFileSync(
       process.platform === "win32" ? "where.exe" : "which",
@@ -123,7 +123,7 @@ function resolveWindowsAutoTarget(
 
 export function resolveShellPath(): string {
   const override = getTerminalCommand();
-  if (override) return override;
+  if (override && commandExists(override)) return override;
   if (process.platform === "darwin") {
     return process.env.SHELL || "/bin/zsh";
   }
