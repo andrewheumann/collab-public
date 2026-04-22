@@ -386,6 +386,60 @@ function RadioOption({
   );
 }
 
+function ShellCommandField() {
+  const [value, setValue] = useState("");
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    api.getPref("terminalCommand")
+      .then((v) => {
+        if (typeof v === "string") setValue(v);
+      })
+      .catch(() => { })
+      .finally(() => setLoaded(true));
+  }, []);
+
+  async function commit() {
+    await api.setPref("terminalCommand", value.trim());
+  }
+
+  return (
+    <div className="space-y-2">
+      <p className="text-sm font-medium">Shell command</p>
+      <input
+        type="text"
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        disabled={!loaded}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={() => { void commit(); }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+        placeholder="Default (login shell)"
+        className="w-full rounded-md px-3 py-2 text-sm font-mono focus:outline-none"
+        style={{
+          backgroundColor:
+            "color-mix(in srgb, var(--foreground) 6%, transparent)",
+          border:
+            "1px solid color-mix(in srgb, var(--foreground) 15%, transparent)",
+          color: "var(--foreground)",
+        }}
+      />
+      <p className="text-xs text-muted-foreground">
+        Absolute path to a shell binary (e.g.
+        {" "}
+        <span className="font-mono">/opt/homebrew/bin/fish</span>
+        ). Leave empty to use your login shell.
+      </p>
+    </div>
+  );
+}
+
 function MacTerminalPane() {
   const [mode, setMode] = useState<TerminalMode>("sidecar");
 
@@ -410,6 +464,8 @@ function MacTerminalPane() {
           Changes take effect for new terminals.
         </p>
       </div>
+
+      <ShellCommandField />
 
       <div className="space-y-2">
         <p className="text-sm font-medium">Terminal backend</p>
