@@ -252,10 +252,11 @@ contextBridge.exposeInMainWorld("api", {
     rows?: number,
     target?: string,
     tileId?: string,
+    threadId?: string,
   ) =>
     ipcRenderer.invoke(
       "pty:create",
-      { cwd, cols, rows, target, tileId },
+      { cwd, cols, rows, target, tileId, threadId },
     ),
   ptyWrite: (sessionId: string, data: string) => {
     ipcRenderer.send("pty:write", { sessionId, data });
@@ -276,6 +277,8 @@ contextBridge.exposeInMainWorld("api", {
     ipcRenderer.invoke("pty:kill", { sessionId }),
   ptySetClaudeState: (sessionId: string, state: string) =>
     ipcRenderer.invoke("pty:set-claude-state", sessionId, state),
+  ptySetWorktreeBranch: (sessionId: string, branch: string) =>
+    ipcRenderer.send("pty:set-worktree-branch", sessionId, branch),
   ptyReconnect: (
     sessionId: string,
     cols: number,
@@ -566,6 +569,30 @@ contextBridge.exposeInMainWorld("api", {
       "tile-list:remove",
       "tile-list:update",
       "tile-list:focus",
+    ];
+    const handlers = channels.map((ch) => {
+      const handler = (_event: unknown, ...args: unknown[]) =>
+        cb(ch, ...args);
+      ipcRenderer.on(ch, handler);
+      return { ch, handler };
+    });
+    return () => {
+      for (const { ch, handler } of handlers) {
+        ipcRenderer.removeListener(ch, handler);
+      }
+    };
+  },
+
+  // Threads list channels (shell renderer → threads-list webview)
+  onThreadsListMessage: (
+    cb: (channel: string, ...args: unknown[]) => void,
+  ) => {
+    const channels = [
+      "threads-list:init",
+      "threads-list:add",
+      "threads-list:remove",
+      "threads-list:update",
+      "threads-list:focus",
     ];
     const handlers = channels.map((ch) => {
       const handler = (_event: unknown, ...args: unknown[]) =>

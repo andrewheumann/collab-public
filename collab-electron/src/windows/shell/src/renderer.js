@@ -14,6 +14,7 @@ import { createPanel } from "./panel-manager.js";
 import { createWorkspaceManager } from "./workspace-manager.js";
 import { createCanvasRpc } from "./canvas-rpc.js";
 import { createTileManager } from "./tile-manager.js";
+import { createThreadsManager } from "./threads-manager.js";
 import { updateTileTitle, getTileLabel } from "./tile-renderer.js";
 
 const CANVAS_DBLCLICK_SUPPRESS_MS = 500;
@@ -86,6 +87,7 @@ async function init() {
 		prefAgentPty, prefSidebarAgentGui,
 		prefLastTerminalCwd,
 		prefLastTerminalSize,
+		prefViewMode,
 	] = await Promise.all([
 		window.shellApi.getViewConfig(),
 		window.shellApi.workspaceList(),
@@ -97,6 +99,7 @@ async function init() {
 		window.shellApi.getPref("sidebar-agent-gui"),
 		window.shellApi.getPref("lastTerminalCwd"),
 		window.shellApi.getPref("lastTerminalSize"),
+		window.shellApi.getPref("viewMode"),
 	]);
 
 	let lastTerminalCwd = prefLastTerminalCwd || null;
@@ -421,10 +424,15 @@ async function init() {
 		}
 	}
 
+	// Current Claude state per PTY session. Kept here so the tile list
+	// sidebar can render a status dot without querying main on every sync.
+	const claudeStateBySession = new Map();
+
 	function buildTileListEntry(tile) {
 		let title = tile.id;
 		let description = "";
 		let status = null;
+		let claudeState = null;
 
 		if (tile.type === "term") {
 			const label = getTileLabel(tile);
@@ -433,6 +441,10 @@ async function init() {
 				: label.name;
 			description = tile.cwd || "~";
 			status = tile.ptySessionId ? "running" : "idle";
+			if (tile.ptySessionId) {
+				claudeState =
+					claudeStateBySession.get(tile.ptySessionId) || "idle";
+			}
 		} else if (tile.type === "browser") {
 			title = tile.url || "Browser";
 			description = "Browser";
@@ -458,7 +470,7 @@ async function init() {
 
 		return {
 			id: tile.id, type: tile.type,
-			title, description, status,
+			title, description, status, claudeState,
 		};
 	}
 
@@ -489,12 +501,28 @@ async function init() {
 		tileListContainer, handleDndMessage,
 	);
 
+	const threadsListContainer = document.createElement("div");
+	threadsListContainer.id = "threads-list-container";
+	threadsListContainer.style.display = "none";
+	threadsListContainer.style.flex = "1";
+	threadsListContainer.style.minHeight = "0";
+	panelNav.appendChild(threadsListContainer);
+
+	const threadsListWebview = createWebview(
+		"threads-list", configs.threadsList,
+		threadsListContainer, handleDndMessage,
+	);
+
 	function updateSidebarContent(mode) {
+		const inThreadsMode = currentViewMode === "threads";
 		fileTreeContainer.style.display =
 			mode === "files" ? "flex" : "none";
 		tileListContainer.style.display =
-			mode === "tiles" ? "flex" : "none";
+			mode === "tiles" && !inThreadsMode ? "flex" : "none";
+		threadsListContainer.style.display =
+			mode === "tiles" && inThreadsMode ? "flex" : "none";
 	}
+	let currentViewMode = "canvas";
 	updateSidebarContent(panelManager.getMode());
 
 	const modeButtons =
@@ -558,7 +586,8 @@ async function init() {
 			const prev = lastTileSnapshot.get(id);
 			if (!prev || prev.title !== entry.title ||
 				prev.description !== entry.description ||
-				prev.status !== entry.status) {
+				prev.status !== entry.status ||
+				prev.claudeState !== entry.claudeState) {
 				tileListWebview.send(
 					prev ? "tile-list:update" : "tile-list:add",
 					entry,
@@ -623,7 +652,301 @@ async function init() {
 		onTileDblClick(tile) {
 			edgeIndicators.panToTile(tile);
 		},
+		onConvertToThread(tileId) {
+			const tile = getTile(tileId);
+			if (!tile) return;
+			let paneInit = null;
+			let title;
+			if (tile.type === "term") {
+				paneInit = { kind: "terminal", ptySessionId: tile.ptySessionId };
+				title = tile.userTitle || tile.autoTitle;
+			} else if (tile.type === "browser") {
+				paneInit = { kind: "browser", url: tile.url };
+			} else if (tile.type === "note") {
+				paneInit = { kind: "note", filePath: tile.filePath };
+			}
+			if (!paneInit) return;
+			// Transfer ownership: clear PTY ref so closeCanvasTile doesn't kill it.
+			if (tile.type === "term") tile.ptySessionId = undefined;
+			tileManager.closeCanvasTile(tileId);
+			minimap.update();
+			threadsManager.createThreadFromPane(
+				paneInit,
+				title ? { title } : undefined,
+			);
+			setViewMode("threads");
+			panelManager.setMode("tiles");
+		},
 	});
+
+	// -- Threads view --
+
+	const threadsRoot = document.createElement("div");
+	threadsRoot.id = "threads-root";
+	threadsRoot.style.cssText =
+		"position:absolute; left:0; right:0; bottom:0; " +
+		"top: var(--toolbar-height, 38px); display:none; " +
+		"min-width:0; min-height:0; " +
+		"background: var(--background); z-index: 110;";
+	canvasEl.appendChild(threadsRoot);
+
+	let lastThreadsSnapshot = new Map();
+
+	function syncThreadsList() {
+		if (!threadsManager) return;
+		const entries = threadsManager.getAllThreadEntries();
+		const currentIds = new Set();
+		for (const entry of entries) {
+			currentIds.add(entry.id);
+			const prev = lastThreadsSnapshot.get(entry.id);
+			if (
+				!prev ||
+				prev.title !== entry.title ||
+				prev.paneCount !== entry.paneCount ||
+				prev.claudeState !== entry.claudeState
+			) {
+				threadsListWebview.send(
+					prev ? "threads-list:update" : "threads-list:add",
+					entry,
+				);
+			}
+			lastThreadsSnapshot.set(entry.id, entry);
+		}
+		for (const id of [...lastThreadsSnapshot.keys()]) {
+			if (!currentIds.has(id)) {
+				threadsListWebview.send("threads-list:remove", id);
+				lastThreadsSnapshot.delete(id);
+			}
+		}
+	}
+
+	const threadsManager = createThreadsManager({
+		container: threadsRoot,
+		configs,
+		onSaveDebounced(state) {
+			window.shellApi.threadsSaveState(state);
+		},
+		onSaveImmediate(state) {
+			window.shellApi.threadsSaveState(state);
+		},
+		onListChanged() {
+			syncThreadsList();
+		},
+		onActiveThreadChanged(threadId) {
+			threadsListWebview.send("threads-list:focus", threadId);
+		},
+		ensureScratchNotePath: (threadId, paneId) =>
+			window.shellApi.threadsEnsureScratchNote(threadId, paneId),
+	});
+
+	async function initThreadsState() {
+		try {
+			const loaded = await window.shellApi.threadsLoadState();
+			await threadsManager.loadState(loaded);
+		} catch (err) {
+			console.warn("[threads] load failed", err);
+			await threadsManager.loadState(null);
+		}
+	}
+	void initThreadsState();
+
+	window.shellApi.onFileRenamed?.((oldPath, newPath) => {
+		threadsManager.handleFileRenamed(oldPath, newPath);
+	});
+
+	// -- Threads JSON-RPC bridge (main → renderer) ---------------------
+
+	function paneToWire(node) {
+		if (!node) return null;
+		if (node.kind === "split") {
+			return {
+				kind: "split",
+				orientation: node.orientation,
+				ratio: node.ratio,
+				a: paneToWire(node.a),
+				b: paneToWire(node.b),
+			};
+		}
+		const out = { id: node.id, kind: node.kind };
+		if (node.ptySessionId) out.ptySessionId = node.ptySessionId;
+		if (node.url) out.url = node.url;
+		if (node.filePath) out.filePath = node.filePath;
+		return out;
+	}
+
+	window.shellApi.onThreadsRpcRequest?.(async (request) => {
+		const { requestId, method, params } = request;
+		const respond = (result) =>
+			window.shellApi.threadsRpcResponse({ requestId, result });
+		const respondError = (code, message) =>
+			window.shellApi.threadsRpcResponse({
+				requestId, error: { code, message },
+			});
+		try {
+			const state = threadsManager.getState();
+			if (method === "list") {
+				respond({
+					activeThreadId: state.activeThreadId,
+					threads: state.threads.map((t) => ({
+						id: t.id,
+						title: t.title,
+						userRenamed: !!t.userRenamed,
+						activePaneId: t.activePaneId ?? null,
+						root: paneToWire(t.root),
+					})),
+				});
+				return;
+			}
+			if (method === "addPane") {
+				const threadId = params?.threadId;
+				const kind = params?.kind;
+				const orientation = params?.orientation === "h" ? "h" : "v";
+				if (!threadId || (kind !== "terminal" && kind !== "browser" && kind !== "note")) {
+					respondError(1, "addPane requires threadId and kind in {terminal,browser,note}");
+					return;
+				}
+				const thread = state.threads.find((t) => t.id === threadId);
+				if (!thread) { respondError(2, "thread not found"); return; }
+				const targetPaneId = thread.activePaneId
+					|| (function firstLeaf(n) {
+						return n.kind === "split" ? firstLeaf(n.a) : n.id;
+					})(thread.root);
+				// Switch to the target thread before splitting so the split
+				// goes through the active-thread code path.
+				threadsManager.setActiveThread(threadId);
+				await threadsManager.splitFocusedPane(orientation, targetPaneId, kind);
+				// Apply optional kind-specific params on the new pane.
+				const nextState = threadsManager.getState();
+				const nextThread = nextState.threads.find((t) => t.id === threadId);
+				const newPaneId = nextThread?.activePaneId ?? null;
+				if (newPaneId && (params?.url || params?.filePath)) {
+					const findPane = (n) => {
+						if (n.kind !== "split") return n.id === newPaneId ? n : null;
+						return findPane(n.a) || findPane(n.b);
+					};
+					const p = findPane(nextThread.root);
+					if (p && kind === "browser" && params.url) p.url = params.url;
+					if (p && kind === "note" && params.filePath) p.filePath = params.filePath;
+				}
+				respond({ paneId: newPaneId });
+				return;
+			}
+			if (method === "closeThread") {
+				const threadId = params?.threadId;
+				if (!threadId) { respondError(1, "closeThread requires threadId"); return; }
+				threadsManager.closeThread(threadId);
+				respond({});
+				return;
+			}
+			if (method === "renameThread") {
+				const threadId = params?.threadId;
+				const title = typeof params?.title === "string" ? params.title : "";
+				if (!threadId) { respondError(1, "renameThread requires threadId"); return; }
+				threadsManager.renameThread(threadId, title);
+				respond({});
+				return;
+			}
+			if (method === "setPaneStatus") {
+				const paneId = params?.paneId;
+				const status = params?.status;
+				if (!paneId || (status !== "idle" && status !== "busy" && status !== "waiting")) {
+					respondError(1, "setPaneStatus requires paneId and status in {idle,busy,waiting}");
+					return;
+				}
+				let sessionId = null;
+				const findPane = (n) => {
+					if (n.kind !== "split") return n.id === paneId ? n : null;
+					return findPane(n.a) || findPane(n.b);
+				};
+				for (const t of state.threads) {
+					const p = findPane(t.root);
+					if (p && p.kind === "terminal" && p.ptySessionId) {
+						sessionId = p.ptySessionId;
+						break;
+					}
+				}
+				if (!sessionId) {
+					respondError(2, "pane not found or not a terminal pane with an active session");
+					return;
+				}
+				await window.shellApi.ptySetClaudeState?.(sessionId, status);
+				respond({});
+				return;
+			}
+			respondError(404, `unknown threads method: ${method}`);
+		} catch (err) {
+			respondError(500, err?.message || String(err));
+		}
+	});
+
+	threadsListWebview.webview.addEventListener("dom-ready", () => {
+		lastThreadsSnapshot = new Map();
+		const entries = threadsManager.getAllThreadEntries();
+		threadsListWebview.send("threads-list:init", entries);
+		for (const e of entries) {
+			lastThreadsSnapshot.set(e.id, e);
+		}
+		const activeId = threadsManager.getActiveThreadId();
+		if (activeId) {
+			threadsListWebview.send("threads-list:focus", activeId);
+		}
+	});
+
+	threadsListWebview.webview.addEventListener("ipc-message", (event) => {
+		if (event.channel === "threads-list:focus-thread") {
+			const id = event.args[0];
+			threadsManager.setActiveThread(id);
+		} else if (event.channel === "threads-list:rename-thread") {
+			const id = event.args[0];
+			const title = event.args[1];
+			threadsManager.renameThread(id, title);
+		} else if (event.channel === "threads-list:close-thread") {
+			const id = event.args[0];
+			threadsManager.closeThread(id);
+		} else if (event.channel === "threads-list:new-thread") {
+			threadsManager.newThread();
+		} else if (event.channel === "threads-list:reorder-threads") {
+			const ids = event.args[0];
+			threadsManager.reorderThreads(ids);
+		}
+	});
+
+	function setViewMode(mode) {
+		if (mode !== "canvas" && mode !== "threads") mode = "canvas";
+		if (currentViewMode === mode) return;
+		currentViewMode = mode;
+		const inThreads = mode === "threads";
+
+		// Toggle main view: hide canvas elements when in threads mode.
+		threadsRoot.style.display = inThreads ? "flex" : "none";
+		gridCanvas.style.display = inThreads ? "none" : "";
+		const tileLayer = document.getElementById("tile-layer");
+		if (tileLayer) tileLayer.style.display = inThreads ? "none" : "";
+		const minimapWrap = document.getElementById("minimap-wrapper");
+		if (minimapWrap) minimapWrap.style.display = inThreads ? "none" : "";
+		const edgeInd = document.getElementById("edge-indicators");
+		if (edgeInd) edgeInd.style.display = inThreads ? "none" : "";
+		const newTileBtnEl = document.getElementById("new-tile-btn");
+		if (newTileBtnEl) newTileBtnEl.style.display = inThreads ? "none" : "";
+		const zoomIndicator = document.getElementById("zoom-indicator");
+		if (zoomIndicator) zoomIndicator.style.display = inThreads ? "none" : "";
+
+		// If sidebar is in "tiles" mode, swap which list is visible.
+		updateSidebarContent(panelManager.getMode());
+
+		// Auto-switch sidebar to the list view when entering threads mode
+		// (if currently on files mode, keep it).
+		if (inThreads && panelManager.getMode() === "files") {
+			// keep files mode; user can switch to tiles to see threads list
+		}
+
+		void window.shellApi.setPref("viewMode", mode);
+	}
+
+	// Apply persisted view mode (default canvas if not set / invalid).
+	if (prefViewMode === "threads") {
+		setViewMode("threads");
+	}
 
 	// -- Edge indicators --
 
@@ -794,6 +1117,7 @@ async function init() {
 		const all = [workspaceManager.getNavWebview()];
 		all.push(singletonViewer);
 		all.push(tileListWebview);
+		all.push(threadsListWebview);
 		all.push(singletonWebviews.settings);
 		if (agentWebview) all.push(agentWebview);
 		for (const [, dom] of tileManager.getTileDOMs()) {
@@ -803,12 +1127,6 @@ async function init() {
 					send: (ch, ...args) => {
 						if (dom.webview) dom.webview.send(ch, ...args);
 					},
-				});
-			}
-			if (dom.devtoolsWebview) {
-				all.push({
-					webview: dom.devtoolsWebview,
-					send: () => {},
 				});
 			}
 		}
@@ -867,8 +1185,7 @@ async function init() {
 		const screenY = e.clientY - rect.top;
 		const cx = (screenX - viewportState.panX) / viewportState.zoom;
 		const cy = (screenY - viewportState.panY) / viewportState.zoom;
-		const ws = workspaceManager.getActiveWorkspace();
-		const cwd = ws ? ws.path : undefined;
+		const cwd = workspaceData.workspaces[0];
 
 		const selected = await window.shellApi.showContextMenu([
 			{ id: "new-terminal", label: "New terminal tile" },
@@ -1102,7 +1419,32 @@ async function init() {
 			});
 		} else if (action === "add-workspace") {
 			window.shellApi.workspaceAdd();
+		} else if (action === "toggle-view-mode") {
+			setViewMode(currentViewMode === "threads" ? "canvas" : "threads");
+			if (currentViewMode === "threads") {
+				panelManager.setMode("tiles");
+			}
+		} else if (action === "thread-new") {
+			if (currentViewMode !== "threads") setViewMode("threads");
+			panelManager.setMode("tiles");
+			threadsManager.newThread();
+		} else if (action === "thread-pane-split-v") {
+			if (currentViewMode === "threads") {
+				threadsManager.splitFocusedPane("v");
+			}
+		} else if (action === "thread-pane-split-h") {
+			if (currentViewMode === "threads") {
+				threadsManager.splitFocusedPane("h");
+			}
 		} else if (action === "new-tile") {
+			if (currentViewMode === "threads") {
+				if (!threadsManager.getActiveThreadId()) {
+					threadsManager.newThread();
+				} else {
+					threadsManager.splitFocusedPane("v");
+				}
+				return;
+			}
 			const rect = canvasEl.getBoundingClientRect();
 			const size = getTerminalSize();
 			const cx =
@@ -1119,6 +1461,10 @@ async function init() {
 			tileManager.saveCanvasImmediate();
 			minimap.update();
 		} else if (action === "close-tile") {
+			if (currentViewMode === "threads") {
+				threadsManager.closeFocusedPane();
+				return;
+			}
 			const focusedId = tileManager.getFocusedTileId();
 			if (focusedId) {
 				tileManager.closeCanvasTile(focusedId);
@@ -1158,13 +1504,27 @@ async function init() {
 	});
 
 	window.addEventListener("keydown", (event) => {
-		if (!event.metaKey || event.shiftKey || event.altKey) return;
-		if (event.key === "n") {
+		if (!event.metaKey || event.altKey) return;
+		const shifted = event.shiftKey;
+		if (!shifted && event.key === "n") {
 			event.preventDefault();
 			handleShortcut("new-tile");
-		} else if (event.key === "w") {
+		} else if (!shifted && event.key === "w") {
 			event.preventDefault();
 			handleShortcut("close-tile");
+		} else if (!shifted && event.key === "t") {
+			event.preventDefault();
+			handleShortcut("thread-new");
+		} else if (!shifted && (event.key === "d" || event.key === "D")) {
+			event.preventDefault();
+			handleShortcut("thread-pane-split-v");
+		} else if (shifted && (event.key === "d" || event.key === "D")) {
+			event.preventDefault();
+			handleShortcut("thread-pane-split-h");
+		} else if (shifted && event.key === "|") {
+			// Cmd+Shift+\ on US keyboards yields key="|"
+			event.preventDefault();
+			handleShortcut("toggle-view-mode");
 		}
 	});
 
@@ -1181,10 +1541,19 @@ async function init() {
 			}
 		}
 	});
-	window.shellApi.onBrowserTileToggleDevTools?.((webContentsId) => {
-		tileManager.toggleBrowserDevToolsBySourceWebContentsId(
+	window.shellApi.onBrowserTileToggleDevTools?.(async (webContentsId) => {
+		const handled = await tileManager.toggleBrowserDevToolsBySourceWebContentsId(
 			webContentsId,
 		);
+		if (handled === null) {
+			await threadsManager.toggleBrowserDevToolsBySourceWebContentsId(
+				webContentsId,
+			);
+		}
+	});
+	window.shellApi.onBrowserTileDevToolsClosed?.((webContentsId) => {
+		tileManager.handleBrowserDevToolsClosed(webContentsId);
+		void threadsManager.handleBrowserDevToolsClosed(webContentsId);
 	});
 
 	// -- IPC forwarding --
@@ -1316,6 +1685,7 @@ async function init() {
 	// -- PTY lifecycle forwarding --
 
 	window.shellApi.onPtyExit((payload) => {
+		claudeStateBySession.delete(payload.sessionId);
 		for (const [id] of tileManager.getTileDOMs()) {
 			const tile = getTile(id);
 			if (
@@ -1352,7 +1722,21 @@ async function init() {
 		       sy + sh > 0 && sy < rect.height;
 	}
 
+	window.shellApi.onWorktreeBranch?.((payload) => {
+		const { sessionId, branch } = payload;
+		for (const [id] of tileManager.getTileDOMs()) {
+			const tile = getTile(id);
+			if (tile?.type === "term" && tile.ptySessionId === sessionId) {
+				tileManager.renameTile(id, branch);
+				syncTileList();
+				break;
+			}
+		}
+		threadsManager.handleWorktreeBranch(sessionId, branch);
+	});
+
 	window.shellApi.onClaudeState?.((payload) => {
+		claudeStateBySession.set(payload.sessionId, payload.state);
 		for (const [id, dom] of tileManager.getTileDOMs()) {
 			const tile = getTile(id);
 			if (
@@ -1371,6 +1755,8 @@ async function init() {
 				break;
 			}
 		}
+		syncTileList();
+		threadsManager.applyClaudeState(payload.sessionId, payload.state);
 	});
 
 	// -- Tile list init + click-to-navigate --

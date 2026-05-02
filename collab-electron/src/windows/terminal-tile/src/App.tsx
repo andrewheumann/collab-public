@@ -32,6 +32,7 @@ function App() {
     const isRestored = params.get("restored") === "1";
     const cwd = params.get("cwd") || undefined;
     const tileId = params.get("tileId") || undefined;
+    const threadId = params.get("threadId") || undefined;
 
     const createFreshSession = (
       target?: string,
@@ -39,7 +40,7 @@ function App() {
     ) => {
       const est = estimateTermSize();
       window.api
-        .ptyCreate(nextCwd ?? cwd, est.cols, est.rows, target, tileId)
+        .ptyCreate(nextCwd ?? cwd, est.cols, est.rows, target, tileId, threadId)
         .then((result) => {
           setSessionId(result.sessionId);
           window.api.notifyPtySessionId(

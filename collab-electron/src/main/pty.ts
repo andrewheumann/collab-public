@@ -497,6 +497,7 @@ export async function createSession(
   rows?: number,
   preferredTarget?: TerminalTarget,
   tileId?: string,
+  threadId?: string,
 ): Promise<{
   sessionId: string;
   shell: string;
@@ -557,6 +558,10 @@ export async function createSession(
     tmuxExec("set-environment", "-t", name, "COLLAB_PTY_SESSION_ID", sessionId);
     if (tileId) {
       tmuxExec("set-environment", "-t", name, "COLLAB_TILE_ID", tileId);
+      tmuxExec("set-environment", "-t", name, "COLLAB_PANE_ID", tileId);
+    }
+    if (threadId) {
+      tmuxExec("set-environment", "-t", name, "COLLAB_THREAD_ID", threadId);
     }
     tmuxExec("set-environment", "-t", name, "SHELL", shell);
 
@@ -596,7 +601,11 @@ export async function createSession(
   await ensureSidecar();
   const client = getSidecarClient();
   const sidecarEnv = utf8Env();
-  if (tileId) sidecarEnv.COLLAB_TILE_ID = tileId;
+  if (tileId) {
+    sidecarEnv.COLLAB_TILE_ID = tileId;
+    sidecarEnv.COLLAB_PANE_ID = tileId;
+  }
+  if (threadId) sidecarEnv.COLLAB_THREAD_ID = threadId;
 
   let zshIntegrated = false;
   if (path.basename(resolvedTarget.command) === "zsh") {

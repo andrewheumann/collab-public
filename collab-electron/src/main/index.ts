@@ -28,6 +28,7 @@ import {
 } from "./config";
 import { registerIpcHandlers, setMainWindow } from "./ipc";
 import { registerCanvasRpc } from "./canvas-rpc";
+import { registerThreadsRpc } from "./threads-rpc";
 import { registerIntegrationsIpc } from "./integrations";
 import {
   registerMethod,
@@ -180,6 +181,8 @@ const ctrlOnly = (input: Electron.Input): boolean =>
   input.control && !input.meta;
 const altOnly = (input: Electron.Input): boolean =>
   input.alt && !input.meta && !input.control && !input.shift;
+const altShift = (input: Electron.Input): boolean =>
+  input.alt && input.shift && !input.meta && !input.control;
 
 interface ShortcutEntry {
   modifier: (input: Electron.Input) => boolean;
@@ -191,16 +194,24 @@ const TOGGLE_SHORTCUTS: Record<string, ShortcutEntry[]> = {
     { modifier: altCmdOrCtrl, action: "toggle-agent" },
     { modifier: cmdOrCtrl, action: "sidebar-files" },
   ],
-  Backslash: [{ modifier: cmdOrCtrl, action: "sidebar-files" }],
+  Backslash: [
+    { modifier: shiftCmdOrCtrl, action: "toggle-view-mode" },
+    { modifier: cmdOrCtrl, action: "sidebar-files" },
+  ],
   Comma: [{ modifier: cmdOrCtrl, action: "toggle-settings" }],
   KeyO: [{ modifier: shiftCmdOrCtrl, action: "add-workspace" }],
   KeyK: [{ modifier: cmdOrCtrl, action: "focus-file-search" }],
   KeyN: [{ modifier: cmdOrCtrl, action: "new-tile" }],
   KeyW: [{ modifier: cmdOrCtrl, action: "close-tile" }],
-  ArrowRight: [{ modifier: altOnly, action: "focus-tile-right" }],
-  ArrowLeft: [{ modifier: altOnly, action: "focus-tile-left" }],
-  ArrowUp: [{ modifier: altOnly, action: "focus-tile-up" }],
-  ArrowDown: [{ modifier: altOnly, action: "focus-tile-down" }],
+  KeyT: [{ modifier: cmdOrCtrl, action: "thread-new" }],
+  KeyD: [
+    { modifier: shiftCmdOrCtrl, action: "thread-pane-split-h" },
+    { modifier: cmdOrCtrl, action: "thread-pane-split-v" },
+  ],
+  ArrowRight: [{ modifier: altShift, action: "focus-tile-right" }],
+  ArrowLeft: [{ modifier: altShift, action: "focus-tile-left" }],
+  ArrowUp: [{ modifier: altShift, action: "focus-tile-up" }],
+  ArrowDown: [{ modifier: altShift, action: "focus-tile-down" }],
 };
 
 const TOGGLE_SHORTCUT_KEYS: Record<string, ShortcutEntry[]> = {
@@ -403,6 +414,12 @@ function buildAppMenu(): void {
           registerAccelerator: false,
           click: () => sendShortcut("toggle-agent"),
         },
+        {
+          label: "Toggle Threads Mode",
+          accelerator: "CommandOrControl+Shift+\\",
+          registerAccelerator: false,
+          click: () => sendShortcut("toggle-view-mode"),
+        },
         { type: "separator" },
         {
           label: "Zoom In",
@@ -524,6 +541,7 @@ function createWindow(): void {
 
   setMainWindow(mainWindow);
   registerCanvasRpc(mainWindow);
+  registerThreadsRpc(mainWindow);
 }
 
 ipcMain.handle(
@@ -552,28 +570,30 @@ ipcMain.handle("shell:get-view-config", () => {
     graphTile: { src: getRendererURL("graph-tile"), preload },
     settings: { src: getRendererURL("settings"), preload },
     tileList: { src: getRendererURL("tile-list"), preload },
+    threadsList: { src: getRendererURL("threads-list"), preload },
     agentChat: { src: getRendererURL("agent-chat"), preload },
   };
 });
 
 ipcMain.handle(
   "browser-tile:open-devtools",
-  (
-    _event,
-    targetWebContentsId: number,
-    devtoolsWebContentsId: number,
-  ) => {
+  (event, targetWebContentsId: number) => {
     const target = webContentsModule.fromId(targetWebContentsId);
-    const devtools = webContentsModule.fromId(devtoolsWebContentsId);
-    if (
-      !target || target.isDestroyed() ||
-      !isBrowserTileWebview(target) ||
-      !devtools || devtools.isDestroyed()
-    ) {
+    if (!target || target.isDestroyed() || !isBrowserTileWebview(target)) {
       return false;
     }
-    target.setDevToolsWebContents(devtools);
-    target.openDevTools();
+    if (!target.isDevToolsOpened()) {
+      target.openDevTools({ mode: "detach" });
+      target.once("devtools-closed", () => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send(
+            "browser-tile:devtools-closed", targetWebContentsId,
+          );
+        }
+      });
+    } else {
+      target.devToolsWebContents?.focus();
+    }
     return true;
   },
 );
@@ -639,6 +659,7 @@ ipcMain.handle(
       cols?: number;
       rows?: number;
       tileId?: string;
+      threadId?: string;
       target?: TerminalTarget;
     },
   ) =>
@@ -649,6 +670,7 @@ ipcMain.handle(
       params?.rows,
       params?.target,
       params?.tileId,
+      params?.threadId,
     ),
 );
 
@@ -759,6 +781,16 @@ ipcMain.handle(
     pty.setClaudeState(
       sessionId,
       state as "idle" | "waiting" | "busy",
+    );
+  },
+);
+
+ipcMain.on(
+  "pty:set-worktree-branch",
+  (_event, sessionId: string, branch: string) => {
+    mainWindow?.webContents.send(
+      "pty:worktree-branch",
+      { sessionId, branch },
     );
   },
 );

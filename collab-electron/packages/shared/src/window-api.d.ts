@@ -366,6 +366,22 @@ export interface CollabApi {
 
   // Canvas pinch forwarding
   forwardPinch: (deltaY: number) => void;
+
+  // Webview → host (shell renderer) communication
+  sendToHost: (channel: string, ...args: unknown[]) => void;
+
+  // Tile list (shell → tile-list webview) message subscription
+  onTileListMessage: (
+    cb: (channel: string, ...args: unknown[]) => void,
+  ) => Unsubscribe;
+
+  // Threads list (shell → threads-list webview) message subscription
+  onThreadsListMessage: (
+    cb: (channel: string, ...args: unknown[]) => void,
+  ) => Unsubscribe;
+
+  // PTY busy/waiting state for terminal panes
+  ptySetClaudeState: (sessionId: string, state: string) => Promise<void>;
 }
 
 declare global {

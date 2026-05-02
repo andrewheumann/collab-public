@@ -16,6 +16,7 @@ import {
 } from "./ipc-workspace";
 import { registerKnowledgeHandlers } from "./ipc-knowledge";
 import { registerCanvasHandlers } from "./ipc-canvas";
+import { registerThreadsHandlers } from "./ipc-threads";
 import { registerMiscHandlers } from "./ipc-misc";
 
 const FS_CHANGE_DELETED = 3;
@@ -104,6 +105,7 @@ export function registerIpcHandlers(config: AppConfig): void {
   const wsCtx = {
     mainWindow: () => mainWindow,
     forwardToWebview,
+    getActiveWorkspacePath: () => appConfig.workspaces[0] ?? null,
   };
 
   const knowledgeCtx = {
@@ -115,6 +117,11 @@ export function registerIpcHandlers(config: AppConfig): void {
   };
 
   const canvasCtx = {
+    mainWindow: () => mainWindow,
+    forwardToWebview,
+  };
+
+  const threadsCtx = {
     mainWindow: () => mainWindow,
     forwardToWebview,
   };
@@ -131,5 +138,6 @@ export function registerIpcHandlers(config: AppConfig): void {
   registerWorkspaceHandlers(wsCtx, appConfig, fileFilterRef);
   registerKnowledgeHandlers(knowledgeCtx);
   registerCanvasHandlers(canvasCtx);
+  registerThreadsHandlers(threadsCtx);
   registerMiscHandlers(miscCtx);
 }

@@ -143,6 +143,11 @@ export function registerFilesystemHandlers(
         oldPath,
         newPath,
       );
+      ctx.mainWindow()?.webContents.send(
+        "shell:file-renamed",
+        oldPath,
+        newPath,
+      );
 
       if (updatedFiles.length > 0) {
         ctx.forwardToWebview(
@@ -209,6 +214,11 @@ export function registerFilesystemHandlers(
       ctx.forwardToWebview(
         "nav",
         "file-renamed",
+        oldPath,
+        newPath,
+      );
+      ctx.mainWindow()?.webContents.send(
+        "shell:file-renamed",
         oldPath,
         newPath,
       );

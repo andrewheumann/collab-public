@@ -13,12 +13,13 @@ interface AllViewConfigs {
   graphTile: ViewConfig;
   settings: ViewConfig;
   tileList: ViewConfig;
+  threadsList: ViewConfig;
   agentChat: ViewConfig;
 }
 
 const ALLOWED_PANELS = new Set([
   "nav", "viewer", "terminal", "terminalTile",
-  "graphTile", "settings", "tile-list", "agent-chat",
+  "graphTile", "settings", "tile-list", "threads-list", "agent-chat",
 ]);
 
 // Buffer loading-done signal so it isn't lost if it arrives before
@@ -115,17 +116,16 @@ contextBridge.exposeInMainWorld("shellApi", {
     return () =>
       ipcRenderer.removeListener("browser-tile:toggle-devtools", handler);
   },
-  openBrowserTileDevTools: (
-    targetWebContentsId: number,
-    devtoolsWebContentsId: number,
-  ) =>
-    ipcRenderer.invoke(
-      "browser-tile:open-devtools",
-      targetWebContentsId,
-      devtoolsWebContentsId,
-    ),
+  openBrowserTileDevTools: (targetWebContentsId: number) =>
+    ipcRenderer.invoke("browser-tile:open-devtools", targetWebContentsId),
   closeBrowserTileDevTools: (targetWebContentsId: number) =>
     ipcRenderer.invoke("browser-tile:close-devtools", targetWebContentsId),
+  onBrowserTileDevToolsClosed: (cb: (webContentsId: number) => void) => {
+    const handler = (_event: unknown, id: number) => cb(id);
+    ipcRenderer.on("browser-tile:devtools-closed", handler);
+    return () =>
+      ipcRenderer.removeListener("browser-tile:devtools-closed", handler);
+  },
 
   onPrefChanged: (cb: (key: string, value: unknown) => void) => {
     const handler = (_event: unknown, key: string, value: unknown) =>
@@ -169,6 +169,27 @@ contextBridge.exposeInMainWorld("shellApi", {
   canvasLoadState: () => ipcRenderer.invoke("canvas:load-state"),
   canvasSaveState: (state: unknown) =>
     ipcRenderer.invoke("canvas:save-state", state),
+
+  threadsLoadState: () => ipcRenderer.invoke("threads:load-state"),
+  threadsSaveState: (state: unknown) =>
+    ipcRenderer.invoke("threads:save-state", state),
+  threadsEnsureScratchNote: (
+    threadId: string,
+    paneId: string,
+  ): Promise<string> =>
+    ipcRenderer.invoke("threads:ensure-scratch-note", { threadId, paneId }),
+
+  onFileRenamed: (
+    cb: (oldPath: string, newPath: string) => void,
+  ) => {
+    const handler = (
+      _event: unknown,
+      oldPath: string,
+      newPath: string,
+    ) => cb(oldPath, newPath);
+    ipcRenderer.on("shell:file-renamed", handler);
+    return () => ipcRenderer.removeListener("shell:file-renamed", handler);
+  },
 
   getDragPaths: () => ipcRenderer.invoke("drag:get-paths"),
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
@@ -217,6 +238,23 @@ contextBridge.exposeInMainWorld("shellApi", {
     result?: unknown;
     error?: { code: number; message: string };
   }) => ipcRenderer.send("canvas:rpc-response", response),
+
+  onThreadsRpcRequest: (
+    cb: (request: { requestId: string; method: string; params: Record<string, unknown> }) => void,
+  ) => {
+    const handler = (
+      _event: unknown,
+      request: { requestId: string; method: string; params: Record<string, unknown> },
+    ) => cb(request);
+    ipcRenderer.on("threads:rpc-request", handler);
+    return () => ipcRenderer.removeListener("threads:rpc-request", handler);
+  },
+
+  threadsRpcResponse: (response: {
+    requestId: string;
+    result?: unknown;
+    error?: { code: number; message: string };
+  }) => ipcRenderer.send("threads:rpc-response", response),
 
   showConfirmDialog: (opts: {
     message: string;
@@ -298,6 +336,21 @@ contextBridge.exposeInMainWorld("shellApi", {
 
   getClaudeState: (sessionId: string) =>
     ipcRenderer.invoke("pty:claude-state", sessionId),
+
+  ptySetClaudeState: (sessionId: string, state: string) =>
+    ipcRenderer.invoke("pty:set-claude-state", sessionId, state),
+
+  onWorktreeBranch: (
+    cb: (payload: { sessionId: string; branch: string }) => void,
+  ) => {
+    const handler = (
+      _event: unknown,
+      payload: { sessionId: string; branch: string },
+    ) => cb(payload);
+    ipcRenderer.on("pty:worktree-branch", handler);
+    return () =>
+      ipcRenderer.removeListener("pty:worktree-branch", handler);
+  },
 
   ptyDiscover: () => ipcRenderer.invoke("pty:discover"),
 

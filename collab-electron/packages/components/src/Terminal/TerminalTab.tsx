@@ -233,6 +233,27 @@ function TerminalTab({
 
 		// -- Claude state detection from xterm buffer --
 		let lastClaudeState = "idle";
+		let lastWorktreeBranch = "";
+		const checkWorktreeBranch = () => {
+			const buf = term.buffer.active;
+			const viewportTop = buf.viewportY;
+			const viewportBottom = viewportTop + term.rows;
+			for (let i = viewportBottom - 1; i >= viewportTop; i--) {
+				const line = buf.getLine(i);
+				if (!line) continue;
+				const text = line.translateToString(true).trimEnd();
+				if (!text) continue;
+				const match = text.match(/(?<![gG][iI][tT]\s)\bworktree\s+([\w./:-]+)\s*$/);
+				if (match) {
+					const branch = match[1];
+					if (branch && branch !== lastWorktreeBranch) {
+						lastWorktreeBranch = branch;
+						(window.api as any).ptySetWorktreeBranch(sessionId, branch);
+					}
+				}
+				break;
+			}
+		};
 		const checkClaudeState = () => {
 			const buf = term.buffer.active;
 			const viewportTop = buf.viewportY;
@@ -282,6 +303,7 @@ function TerminalTab({
 			// multi-stage renders (e.g. permission dialog appearing).
 			checkClaudeState();
 			setTimeout(checkClaudeState, 50);
+			checkWorktreeBranch();
 		};
 
 		const handleData = (payload: {

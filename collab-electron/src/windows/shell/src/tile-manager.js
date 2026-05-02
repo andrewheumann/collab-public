@@ -28,6 +28,7 @@ export function createTileManager({
 	onTerminalTileResized,
 	onTileFocused,
 	onTileDblClick,
+	onConvertToThread,
 	onReposition,
 }) {
 	/** @type {Map<string, {container: HTMLElement, contentArea: HTMLElement, titleText: HTMLElement, webview?: HTMLElement}>} */
@@ -129,7 +130,6 @@ export function createTileManager({
 		if (!dom?.webview) return;
 		try { dom.webview.send("shell-blur"); } catch { /* noop */ }
 		try { dom.webview.blur(); } catch { /* noop */ }
-		try { dom.devtoolsWebview?.blur(); } catch { /* noop */ }
 	}
 
 	function forwardClickToWebview(webview, mouseEvent) {
@@ -293,13 +293,6 @@ export function createTileManager({
 		const blocked = /^(javascript|file|data):/i;
 		if (blocked.test(url)) return;
 
-		if (!dom.browserBody) {
-			const body = document.createElement("div");
-			body.className = "browser-tile-body";
-			dom.contentArea.insertBefore(body, dom.contentOverlay);
-			dom.browserBody = body;
-		}
-
 		const wv = document.createElement("webview");
 		wv.className = "browser-tile-webview";
 		wv.setAttribute("src", url);
@@ -312,10 +305,7 @@ export function createTileManager({
 		wv.style.height = "100%";
 		wv.style.border = "none";
 
-		dom.browserBody.insertBefore(
-			wv,
-			dom.devtoolsWebview ?? null,
-		);
+		dom.contentArea.insertBefore(wv, dom.contentOverlay);
 		dom.webview = wv;
 		dom.webviewReadyPromise = new Promise((resolve) => {
 			wv.addEventListener("dom-ready", () => {
@@ -438,7 +428,7 @@ export function createTileManager({
 				dom.webview.remove();
 				dom.webview = null;
 			}
-			dom.browserBody?.appendChild(crashDiv);
+			dom.contentArea.appendChild(crashDiv);
 		});
 
 		if (autoFocus) {
@@ -448,76 +438,34 @@ export function createTileManager({
 		}
 	}
 
-	function removeBrowserDevToolsHost(dom) {
-		if (dom.devtoolsWebview) {
-			dom.devtoolsWebview.remove();
-			dom.devtoolsWebview = null;
-		}
-		dom.devtoolsReadyPromise = null;
-		dom.browserBody?.classList.remove("devtools-open");
-	}
-
-	function ensureBrowserDevToolsHost(tileId) {
-		const tile = getTile(tileId);
-		const dom = tileDOMs.get(tileId);
-		if (!tile || tile.type !== "browser" || !dom?.webview) {
-			return Promise.resolve(null);
-		}
-		if (dom.devtoolsReadyPromise) {
-			dom.browserBody?.classList.add("devtools-open");
-			return dom.devtoolsReadyPromise;
-		}
-		if (!dom.browserBody) {
-			return Promise.resolve(null);
-		}
-		const host = document.createElement("webview");
-		host.className = "browser-tile-devtools-webview";
-		host.setAttribute("src", "about:blank");
-		host.setAttribute(
-			"webpreferences", "contextIsolation=yes, sandbox=yes",
-		);
-		host.style.border = "none";
-		dom.devtoolsWebview = host;
-		dom.browserBody.classList.add("devtools-open");
-		dom.browserBody.appendChild(host);
-		dom.devtoolsReadyPromise = new Promise((resolve) => {
-			host.addEventListener("dom-ready", () => {
-				resolve(host.getWebContentsId());
-			}, { once: true });
-		});
-		return dom.devtoolsReadyPromise;
-	}
-
 	async function openBrowserDevTools(tileId) {
 		const tile = getTile(tileId);
 		const dom = tileDOMs.get(tileId);
 		if (!tile || tile.type !== "browser" || !dom?.webview) return false;
 		const targetId = await dom.webviewReadyPromise;
-		const devtoolsId = await ensureBrowserDevToolsHost(tileId);
-		if (!targetId || !devtoolsId) return false;
-		await window.shellApi.openBrowserTileDevTools(targetId, devtoolsId);
-		dom.browserBody?.classList.add("devtools-open");
-		return true;
+		if (!targetId) return false;
+		const ok = await window.shellApi.openBrowserTileDevTools(targetId);
+		if (ok) dom.devtoolsOpen = true;
+		return ok;
 	}
 
 	async function closeBrowserDevTools(tileId) {
-		const tile = getTile(tileId);
 		const dom = tileDOMs.get(tileId);
-		if (!tile || tile.type !== "browser" || !dom?.webview) {
-			removeBrowserDevToolsHost(dom || {});
+		if (!dom?.webview) {
+			if (dom) dom.devtoolsOpen = false;
 			return false;
 		}
 		const targetId = await dom.webviewReadyPromise;
 		if (targetId) {
 			await window.shellApi.closeBrowserTileDevTools(targetId);
 		}
-		removeBrowserDevToolsHost(dom);
+		dom.devtoolsOpen = false;
 		return true;
 	}
 
 	async function toggleBrowserDevTools(tileId) {
 		const dom = tileDOMs.get(tileId);
-		if (dom?.devtoolsWebview) {
+		if (dom?.devtoolsOpen) {
 			return closeBrowserDevTools(tileId);
 		}
 		return openBrowserDevTools(tileId);
@@ -539,8 +487,16 @@ export function createTileManager({
 
 	async function toggleBrowserDevToolsBySourceWebContentsId(sourceWcId) {
 		const id = findBrowserTileIdByWebContentsId(sourceWcId);
-		if (!id) return false;
-		return toggleBrowserDevTools(id);
+		if (!id) return null;
+		await toggleBrowserDevTools(id);
+		return true;
+	}
+
+	function handleBrowserDevToolsClosed(sourceWcId) {
+		const id = findBrowserTileIdByWebContentsId(sourceWcId);
+		if (!id) return;
+		const dom = tileDOMs.get(id);
+		if (dom) dom.devtoolsOpen = false;
 	}
 
 	// -- Tile CRUD --
@@ -603,7 +559,7 @@ export function createTileManager({
 				if (!t || t.type !== "browser") return;
 				t.url = url;
 				const d = tileDOMs.get(id);
-				if (d?.devtoolsWebview) {
+				if (d?.devtoolsOpen) {
 					closeBrowserDevTools(id);
 				}
 				if (d?.webview) {
@@ -639,6 +595,9 @@ export function createTileManager({
 					saveCanvasImmediate();
 				});
 			},
+			onConvertToThread: onConvertToThread
+				? (id) => onConvertToThread(id)
+				: undefined,
 		});
 
 		// Double-click title bar → center tile in viewport
@@ -963,6 +922,7 @@ export function createTileManager({
 		renameTile,
 		toggleBrowserDevTools,
 		toggleBrowserDevToolsBySourceWebContentsId,
+		handleBrowserDevToolsClosed,
 		updateTileForRename,
 		closeTilesForDeletedPaths,
 		broadcastToTileWebviews,

@@ -217,21 +217,31 @@ export function createTileDOM(tile, callbacks) {
   btnGroup.appendChild(closeBtn);
   titleBar.appendChild(btnGroup);
 
-  if (tile.type === "term") {
-    titleBar.addEventListener("contextmenu", async (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const selected = await window.shellApi.showContextMenu([
-        { id: "rename", label: "Rename" },
-        { id: "duplicate", label: "Duplicate" },
-      ]);
-      if (selected === "rename" && callbacks.onRename) {
-        callbacks.onRename(tile.id);
-      } else if (selected === "duplicate" && callbacks.onDuplicate) {
-        callbacks.onDuplicate(tile.id);
-      }
-    });
-  }
+  titleBar.addEventListener("contextmenu", async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const items = [];
+    if (tile.type === "term") {
+      items.push({ id: "rename", label: "Rename" });
+      items.push({ id: "duplicate", label: "Duplicate" });
+    }
+    if (
+      callbacks.onConvertToThread &&
+      (tile.type === "term" || tile.type === "browser" ||
+        tile.type === "note")
+    ) {
+      items.push({ id: "to-thread", label: "Convert to Thread" });
+    }
+    if (items.length === 0) return;
+    const selected = await window.shellApi.showContextMenu(items);
+    if (selected === "rename" && callbacks.onRename) {
+      callbacks.onRename(tile.id);
+    } else if (selected === "duplicate" && callbacks.onDuplicate) {
+      callbacks.onDuplicate(tile.id);
+    } else if (selected === "to-thread" && callbacks.onConvertToThread) {
+      callbacks.onConvertToThread(tile.id);
+    }
+  });
 
   const contentArea = document.createElement("div");
   contentArea.className = "tile-content";

@@ -35,6 +35,7 @@ export interface IpcWorkspaceContext {
     channel: string,
     ...args: unknown[]
   ) => void;
+  getActiveWorkspacePath: () => string | null;
 }
 
 const wsConfigMap = new Map<string, WorkspaceConfig>();

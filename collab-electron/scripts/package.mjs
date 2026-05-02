@@ -146,7 +146,9 @@ const electronBuilder = detectMismatchedToolchain("electron-builder");
 const builtArches = targetArchitectures();
 
 // Vite build is arch-independent — run once.
-run(process.execPath, [electronVite, "build"]);
+// `--mode production` is required: electron-vite otherwise emits a dev-mode
+// renderer bundle that fails inside the packaged .app.
+run(process.execPath, [electronVite, "build", "--mode", "production"]);
 
 // Package all target architectures in a single electron-builder run.
 // The arch list in package.json's build.<platform>.target already tells

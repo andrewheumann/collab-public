@@ -12,12 +12,15 @@ import "./App.css";
 
 type TileType = "term" | "note" | "code" | "image" | "graph" | "browser";
 
+type ClaudeState = "idle" | "waiting" | "busy";
+
 interface TileEntry {
   id: string;
   type: TileType;
   title: string;
   description: string;
   status: "running" | "exited" | "idle" | null;
+  claudeState: ClaudeState | null;
 }
 
 function isTileEntry(value: unknown): value is TileEntry {
@@ -86,6 +89,16 @@ function TileEntryRow({
           return <IconComp size={14} weight="regular" style={{ color }} />;
         })()}
       </div>
+      {entry.claudeState && entry.claudeState !== "idle" && (
+        <div
+          className={`tile-claude-dot claude-${entry.claudeState}`}
+          title={
+            entry.claudeState === "waiting"
+              ? "Waiting for input"
+              : "Running"
+          }
+        />
+      )}
       {isRenaming ? (
         <input
           ref={inputRef}

@@ -1117,29 +1117,6 @@ body.platform-win {
 	border: none;
 }
 
-.browser-tile-body {
-	display: flex;
-	height: 100%;
-	width: 100%;
-}
-
-.browser-tile-webview {
-	flex: 1 1 auto;
-	min-width: 0;
-}
-
-.browser-tile-devtools-webview {
-	display: none;
-	flex: 0 0 42%;
-	min-width: 280px;
-	border-left: 1px solid var(--border);
-	background: var(--bg);
-}
-
-.browser-tile-body.devtools-open .browser-tile-devtools-webview {
-	display: flex;
-}
-
 .canvas-tile[data-tile-type="term"] {
 	background: rgba(250, 250, 250, 0.5);
 }
