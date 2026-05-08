@@ -814,20 +814,13 @@ async function init() {
 				// Switch to the target thread before splitting so the split
 				// goes through the active-thread code path.
 				threadsManager.setActiveThread(threadId);
-				await threadsManager.splitFocusedPane(orientation, targetPaneId, kind);
-				// Apply optional kind-specific params on the new pane.
+				await threadsManager.splitFocusedPane(orientation, targetPaneId, kind, {
+					url: params?.url,
+					filePath: params?.filePath,
+				});
 				const nextState = threadsManager.getState();
 				const nextThread = nextState.threads.find((t) => t.id === threadId);
 				const newPaneId = nextThread?.activePaneId ?? null;
-				if (newPaneId && (params?.url || params?.filePath)) {
-					const findPane = (n) => {
-						if (n.kind !== "split") return n.id === newPaneId ? n : null;
-						return findPane(n.a) || findPane(n.b);
-					};
-					const p = findPane(nextThread.root);
-					if (p && kind === "browser" && params.url) p.url = params.url;
-					if (p && kind === "note" && params.filePath) p.filePath = params.filePath;
-				}
 				respond({ paneId: newPaneId });
 				return;
 			}

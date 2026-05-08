@@ -307,7 +307,7 @@ export function createThreadsManager({
 		});
 
 		if (pane.url) {
-			ensureWebview(pane.url);
+			queueMicrotask(() => ensureWebview(pane.url));
 		} else {
 			queueMicrotask(() => urlInput.focus());
 		}
@@ -868,17 +868,24 @@ export function createThreadsManager({
 		immediate();
 	}
 
-	async function splitFocusedPane(orientation, paneIdOverride, kind = "terminal") {
+	async function splitFocusedPane(orientation, paneIdOverride, kind = "terminal", initialProps = {}) {
 		const t = getActiveThread();
 		if (!t) return;
 		const targetId = paneIdOverride ?? focusedPaneId;
 		if (!targetId) return;
 		const newPane = { id: generatePaneId(kind), kind };
+		if (kind === "browser" && initialProps.url) {
+			newPane.url = initialProps.url;
+		}
 		if (kind === "note") {
-			try {
-				newPane.filePath = await ensureScratchNotePath(t.id, newPane.id);
-			} catch (err) {
-				console.warn("[threads] ensure scratch failed", err);
+			if (initialProps.filePath) {
+				newPane.filePath = initialProps.filePath;
+			} else {
+				try {
+					newPane.filePath = await ensureScratchNotePath(t.id, newPane.id);
+				} catch (err) {
+					console.warn("[threads] ensure scratch failed", err);
+				}
 			}
 		}
 		t.root = splitPane(t.root, targetId, orientation, newPane);
