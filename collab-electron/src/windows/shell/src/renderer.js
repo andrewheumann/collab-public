@@ -769,6 +769,7 @@ async function init() {
 		}
 		const out = { id: node.id, kind: node.kind };
 		if (node.ptySessionId) out.ptySessionId = node.ptySessionId;
+		if (node.worktree) out.worktree = node.worktree;
 		if (node.url) out.url = node.url;
 		if (node.filePath) out.filePath = node.filePath;
 		return out;
@@ -863,6 +864,15 @@ async function init() {
 					return;
 				}
 				await window.shellApi.ptySetClaudeState?.(sessionId, status);
+				respond({});
+				return;
+			}
+			if (method === "setPaneWorktree") {
+				const paneId = params?.paneId;
+				if (!paneId) { respondError(1, "setPaneWorktree requires paneId"); return; }
+				const worktree = typeof params?.worktree === "string" ? params.worktree : "";
+				const ok = threadsManager.setPaneWorktree(paneId, worktree);
+				if (!ok) { respondError(2, "pane not found or not a terminal pane"); return; }
 				respond({});
 				return;
 			}

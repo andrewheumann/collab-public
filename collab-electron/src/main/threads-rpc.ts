@@ -119,4 +119,20 @@ export function registerThreadsRpc(win: BrowserWindow): void {
       },
     },
   );
+
+  registerMethod(
+    "threads.setPaneWorktree",
+    (params) => sendToShell("setPaneWorktree", params),
+    {
+      description:
+        "Record the worktree a terminal pane was last entered into (via " +
+        "`worktree <name>`). On restart, if the pane's PTY session is gone, " +
+        "a fresh terminal re-runs `worktree <name>` to restore it. Pass an " +
+        "empty/omitted worktree to clear.",
+      params: {
+        paneId: "ID of the pane (use COLLAB_PANE_ID env to identify self)",
+        worktree: "Worktree name, or empty string to clear",
+      },
+    },
+  );
 }

@@ -33,10 +33,12 @@ function App() {
     const cwd = params.get("cwd") || undefined;
     const tileId = params.get("tileId") || undefined;
     const threadId = params.get("threadId") || undefined;
+    const worktree = params.get("worktree") || undefined;
 
     const createFreshSession = (
       target?: string,
       nextCwd?: string,
+      initialCommand?: string,
     ) => {
       const est = estimateTermSize();
       window.api
@@ -46,6 +48,13 @@ function App() {
           window.api.notifyPtySessionId(
             result.sessionId,
           );
+          if (initialCommand) {
+            // The fresh shell needs a beat to reach its first prompt; shells
+            // buffer typed-ahead input, so a modest delay is plenty.
+            setTimeout(() => {
+              window.api.ptyWrite(result.sessionId, initialCommand + "\n");
+            }, 600);
+          }
         })
         .catch(() => {
           setExited(true);
@@ -97,7 +106,10 @@ function App() {
               // Metadata unavailable — fall through to default
             }
           }
-          createFreshSession(fallbackTarget, fallbackCwd);
+          // If this pane was last set up via `worktree <name>`, re-enter that
+          // worktree in the fresh shell instead of leaving it at a bare prompt.
+          const initialCommand = worktree ? `worktree ${worktree}` : undefined;
+          createFreshSession(fallbackTarget, fallbackCwd, initialCommand);
         });
 
       return;

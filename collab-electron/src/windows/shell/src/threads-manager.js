@@ -123,6 +123,7 @@ export function createThreadsManager({
 			params.set("sessionId", pane.ptySessionId);
 			params.set("restored", "1");
 		}
+		if (pane.worktree) params.set("worktree", pane.worktree);
 		const qs = params.toString();
 		wv.setAttribute("src", qs ? `${cfg.src}?${qs}` : cfg.src);
 		wv.setAttribute("preload", cfg.preload);
@@ -1054,6 +1055,22 @@ export function createThreadsManager({
 		if (info) info.browserDevtoolsOpen = false;
 	}
 
+	// Record (or clear) the worktree a terminal pane was last entered into.
+	// Persisted so a fresh terminal can re-run `worktree <name>` after the
+	// PTY session is lost (e.g. machine restart). Returns true if a pane matched.
+	function setPaneWorktree(paneId, worktree) {
+		const name = typeof worktree === "string" ? worktree.trim() : "";
+		for (const t of state.threads) {
+			const p = findPane(t.root, paneId);
+			if (!p || p.kind !== "terminal") continue;
+			if (name) p.worktree = name;
+			else delete p.worktree;
+			immediate();
+			return true;
+		}
+		return false;
+	}
+
 	function handleWorktreeBranch(sessionId, branch) {
 		if (!branch) return;
 		for (const t of state.threads) {
@@ -1182,6 +1199,7 @@ export function createThreadsManager({
 		focusPane,
 		handleFileRenamed,
 		handleWorktreeBranch,
+		setPaneWorktree,
 		createThreadFromPane,
 		reorderThreads,
 		toggleBrowserDevToolsBySourceWebContentsId,

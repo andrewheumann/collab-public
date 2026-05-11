@@ -7,6 +7,7 @@
  * @property {string} id
  * @property {PaneKind} kind
  * @property {string} [ptySessionId] - terminal only
+ * @property {string} [worktree]     - terminal only; name of the worktree this pane was last entered into via `worktree <name>`, used to re-enter it after the PTY session is lost (e.g. machine restart)
  * @property {string} [filePath]     - note only
  * @property {string} [url]          - browser only
  *
