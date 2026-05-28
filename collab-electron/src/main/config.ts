@@ -2,6 +2,7 @@ import { readFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { COLLAB_DIR } from "./paths";
 import { atomicWriteFileSync } from "./files";
+import { isTmuxAvailable } from "./tmux";
 
 export interface WindowState {
   x: number;
@@ -111,7 +112,11 @@ export function getTerminalMode(): TerminalMode {
   if (process.platform !== "darwin") return "sidecar";
   const config = loadConfig();
   const mode = getPref(config, "terminalMode");
-  if (mode === "sidecar" || mode === "tmux") return mode;
+  // If the user asked for tmux but the binary isn't available, fall back to
+  // sidecar so session creation doesn't blow up with "tmux not found". The
+  // packaged build doesn't ship its own tmux and GUI-launched apps inherit
+  // a minimal PATH that often excludes Homebrew.
+  if (mode === "tmux" && isTmuxAvailable()) return "tmux";
   return "sidecar";
 }
 

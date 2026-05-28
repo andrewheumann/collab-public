@@ -33,22 +33,42 @@ interface WslDistro {
   isDefault: boolean;
 }
 
-export function commandExists(command: string): boolean {
+// GUI-launched macOS apps inherit a bare PATH that excludes Homebrew, so
+// `which fish` fails when the app was started from the Dock even though the
+// user set fish as their terminal preference. Augment the lookup PATH with
+// the common shell install locations so resolution works regardless of how
+// the app was launched.
+function commandLookupEnv(): NodeJS.ProcessEnv {
+  if (process.platform === "win32") return process.env;
+  const extras = ["/opt/homebrew/bin", "/usr/local/bin"];
+  const entries = (process.env.PATH || "").split(":").filter(Boolean);
+  for (const dir of extras) {
+    if (!entries.includes(dir)) entries.push(dir);
+  }
+  return { ...process.env, PATH: entries.join(":") };
+}
+
+export function resolveCommandPath(command: string): string | null {
   try {
-    execFileSync(
+    const output = execFileSync(
       process.platform === "win32" ? "where.exe" : "which",
       [command],
       {
         encoding: "utf8",
-        stdio: "ignore",
+        stdio: ["ignore", "pipe", "ignore"],
         timeout: 5000,
         windowsHide: true,
+        env: commandLookupEnv(),
       },
     );
-    return true;
+    return output.split(/\r?\n/)[0]?.trim() || null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function commandExists(command: string): boolean {
+  return resolveCommandPath(command) !== null;
 }
 
 function listWslDistributions(): WslDistro[] {
@@ -123,7 +143,12 @@ function resolveWindowsAutoTarget(
 
 export function resolveShellPath(): string {
   const override = getTerminalCommand();
-  if (override && commandExists(override)) return override;
+  if (override) {
+    // Resolve to absolute path so the spawned pty doesn't depend on PATH
+    // (the sidecar inherits the same minimal GUI PATH as the main process).
+    const resolved = resolveCommandPath(override);
+    if (resolved) return resolved;
+  }
   if (process.platform === "darwin") {
     return process.env.SHELL || "/bin/zsh";
   }

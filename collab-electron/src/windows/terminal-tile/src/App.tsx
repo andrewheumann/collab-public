@@ -56,8 +56,28 @@ function App() {
             }, 600);
           }
         })
-        .catch(() => {
-          setExited(true);
+        .catch((err) => {
+          console.error("ptyCreate failed", { target, nextCwd, err });
+          // The saved cwd/target may no longer be usable (e.g. a worktree
+          // that was deleted, or an unavailable WSL distro). Fall back to
+          // a bare shell in the home dir so the tile is at least usable.
+          const hadOverride =
+            target !== undefined || nextCwd !== undefined
+            || initialCommand !== undefined;
+          if (!hadOverride) {
+            setExited(true);
+            return;
+          }
+          window.api
+            .ptyCreate(undefined, est.cols, est.rows, undefined, tileId, threadId)
+            .then((result) => {
+              setSessionId(result.sessionId);
+              window.api.notifyPtySessionId(result.sessionId);
+            })
+            .catch((retryErr) => {
+              console.error("ptyCreate fallback also failed", retryErr);
+              setExited(true);
+            });
         });
     };
 

@@ -52,6 +52,45 @@ export function getTmuxBin(): string {
   return packagedResourcePath("tmux") ?? "tmux";
 }
 
+let tmuxAvailableCache: boolean | null = null;
+
+// Returns true if the tmux binary can actually be invoked. Used to gate the
+// tmux backend so a stale `terminalMode: "tmux"` preference doesn't break
+// session creation when tmux isn't installed (or isn't on the GUI PATH).
+export function isTmuxAvailable(): boolean {
+  if (tmuxAvailableCache !== null) return tmuxAvailableCache;
+  const bin = getTmuxBin();
+  // Packaged build with bundled tmux at an absolute path is trusted.
+  if (path.isAbsolute(bin)) {
+    tmuxAvailableCache = fs.existsSync(bin);
+    return tmuxAvailableCache;
+  }
+  // Otherwise probe the GUI-augmented PATH the same way we do for the
+  // user's shell preference.
+  try {
+    execFileSync("which", [bin], {
+      encoding: "utf8",
+      stdio: "ignore",
+      timeout: 3000,
+      env: tmuxLookupEnv(),
+    });
+    tmuxAvailableCache = true;
+  } catch {
+    tmuxAvailableCache = false;
+  }
+  return tmuxAvailableCache;
+}
+
+function tmuxLookupEnv(): NodeJS.ProcessEnv {
+  if (process.platform === "win32") return process.env;
+  const extras = ["/opt/homebrew/bin", "/usr/local/bin"];
+  const entries = (process.env.PATH || "").split(":").filter(Boolean);
+  for (const dir of extras) {
+    if (!entries.includes(dir)) entries.push(dir);
+  }
+  return { ...process.env, PATH: entries.join(":") };
+}
+
 
 export function getTmuxConf(): string {
   const packaged = packagedResourcePath("tmux.conf");
